@@ -19,7 +19,7 @@
     "package:serverless": "npm run build:app && npm run build:deps && serverless package",
     "deploy:lambda": "npm run build:app && npm run build:deps && serverless deploy",
     "start": "ts-node src/handler.ts",
-    "dev": "ts-node src/app.ts",
+    "dev": "ts-node src/serve.ts",
     "seed": "ts-node src/scripts/seed.ts",
     "test:unit": "JWT_SECRET=test-secret-key-for-unit-tests node -r ts-node/register --test $(find test/unit -name '*.spec.ts' -print)",
     "test:integration": "JWT_SECRET=test-secret-key-for-unit-tests node -r ts-node/register --test $(find test/integration -name '*.test.ts' -print)",

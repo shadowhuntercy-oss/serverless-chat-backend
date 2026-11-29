@@ -6,7 +6,7 @@
 - `test/integration/helpers/request.ts`: shared supertest helper (`createRequest`) used by every HTTP test in `test/integration`.
 - `test/helpers/fake-transaction.ts`: in-memory `WriteTransaction` used by service unit tests.
 
-`POST /conversations/:id/messages` uses a unit-of-work: `MessageController` calls `beginTransaction()`, `MessageService` enqueues the message put and conversation update, and the controller commits the DynamoDB transaction (or rolls back on error). A `TOPIC.PRIVATE_MESSAGE` event is then published through `RealtimePort` to each non-sender participant's userId channel; HTTP tests inject `RealtimeClientMock`, while `src/app.ts` uses the Pusher adapter when Pusher env vars are configured.
+`POST /conversations/:id/messages` uses a unit-of-work: `MessageController` calls `beginTransaction()`, `MessageService` enqueues the message put and conversation update, and the controller commits the DynamoDB transaction (or rolls back on error). A `TOPIC.PRIVATE_MESSAGE` event is then published through `RealtimePort` to each non-sender participant's userId channel; HTTP tests inject `RealtimeClientMock`, while `src/server.ts` uses the Pusher adapter when Pusher env vars are configured.
 
 ## Prerequisites for integration tests
 

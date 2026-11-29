@@ -1,32 +1,75 @@
-import Fastify, {FastifyInstance } from "fastify";
+import "./env";
+
+import Fastify, { FastifyInstance } from "fastify";
 import { createServer } from "http";
-import dotenv from 'dotenv';
-import { resolve } from 'path';
-// Load the app (dev) environment explicitly so the app never accidentally
-// picks up test env vars.
-dotenv.config({ path: resolve(__dirname, ".env.dev") });
+import { healthRoutes } from "./api/health/health.route";
+import { conversationRoutes } from "./api/conversation/conversation.route";
+import { messageRoutes } from "./api/message/message.route";
+import { authRoutes } from "./api/auth/auth.route";
+import { userRoutes } from "./api/user/user.route";
+import { ConversationRepository } from "./repositories/conversation/conversation.repository";
+import { MessageRepository } from "./repositories/message/message.repository";
+import { UserRepository } from "./repositories/user/user.repository";
+import { ConversationService } from "./services/conversation.service";
+import { MessageService } from "./services/message.service";
+import { AuthService } from "./services/auth.service";
+import { requireAuth, AuthStrategy } from "./middlewares/index";
+import { createPusherRealtimeClient } from "./clients/realtime/pusher.client";
 
 class Server {
-    private app: FastifyInstance
+  private readonly app: FastifyInstance;
 
-    constructor() {
-        this.app = Fastify({ logger: true});
-    }
+  constructor() {
+    this.app = Fastify({ logger: true });
+    this.registerRoutes();
+  }
 
-    public getApp(): FastifyInstance {
-        return this.app;
-    }
+  private registerRoutes(): void {
+    const app = this.app;
 
-    public getHttpServer() {
-        return createServer(this.app.routing);
-    }
+    // Public routes
+    healthRoutes(app);
 
-    public serve({port, host = "0.0.0.0"}: {port: number, host?: string}) {
-        this.app.listen({ port, host }, () => {
-            console.log(`Server is running on port http://${host}:${port}`);
-        });
-    }
+    const conversationRepo = new ConversationRepository();
+    const messageRepo = new MessageRepository();
+    const userRepo = new UserRepository();
+
+    const conversationService = new ConversationService(conversationRepo, userRepo);
+    const messageService = new MessageService(messageRepo, conversationRepo);
+    const authService = new AuthService(userRepo);
+
+    authRoutes(app, authService);
+    userRoutes(app);
+
+    // Protected routes
+    const authMiddleware = requireAuth(AuthStrategy.JWT);
+    const realtime = createPusherRealtimeClient();
+
+    conversationRoutes(app, conversationService, authMiddleware);
+    messageRoutes(app, messageService, authMiddleware, realtime);
+  }
+
+  /** Return the fully configured Fastify app. */
+  public getServer(): FastifyInstance {
+    return this.app;
+  }
+
+  /** Backwards-compatible alias used by local helpers. */
+  public getApp(): FastifyInstance {
+    return this.getServer();
+  }
+
+  public getHttpServer() {
+    return createServer(this.getServer().routing);
+  }
+
+  public serve({ port, host = "0.0.0.0" }: { port: number; host?: string }) {
+    const app = this.getServer();
+    app.listen({ port, host }, () => {
+      console.log(`Server is running on port http://${host}:${port}`);
+    });
+  }
 }
 
 const server = new Server();
-export default server
+export default server;

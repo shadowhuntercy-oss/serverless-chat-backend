@@ -31,9 +31,9 @@ src/
   scripts/              # Seed script
   services/             # Domain use-cases (auth, conversations, messages, users)
   types/                # Ambient TS declarations
-  app.ts                # Production dependency wiring and route registration
-  handler.ts            # Lambda handler
-  server.ts             # Fastify instance + local server helper
+  env.ts                # Loads src/.env.dev before modules read process.env
+  server.ts             # Fastify instance, dependency wiring, all routes, local server helper
+  handler.ts            # Lambda handler using server.getServer()
   .env.dev              # Dev config (gitignored)
   .env.test             # Test config (gitignored)
 test/
@@ -100,12 +100,14 @@ The production Lambda entry point is `dist/handler.handler`.
 
 ## API
 
-Routes registered by `src/app.ts`:
+Routes registered by `src/server.ts`:
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | `POST` | `/auth/register` | Public | Register a user |
 | `POST` | `/auth/login` | Public | Login and receive a JWT |
+| `GET` | `/health` | Public | Health check |
+| `GET` | `/users` | Public | List users with optional `?username=&limit=&offset=` |
 | `GET` | `/conversations` | Bearer | List conversations, optionally `?channelId=` |
 | `GET` | `/conversations/:id` | Bearer | Get one conversation |
 | `POST` | `/conversations` | Public | Create a conversation |
@@ -113,7 +115,7 @@ Routes registered by `src/app.ts`:
 | `GET` | `/conversations/:id/messages` | Bearer | List messages, newest first |
 | `POST` | `/conversations/:id/messages` | Bearer | Send a message |
 
-Additional route modules exist for `GET /health` and `GET /users`; they are registered by the HTTP integration test app in `test/integration/helpers/http-app.ts`.
+All route modules are registered in `src/server.ts`. The HTTP integration test app in `test/integration/helpers/http-app.ts` registers the same routes with mock realtime publishing.
 
 Swagger schemas are defined in each route folder as `*.swagger.ts`. No Swagger UI is mounted yet.
 
