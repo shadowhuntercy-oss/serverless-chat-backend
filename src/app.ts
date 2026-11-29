@@ -15,6 +15,9 @@ import { createPusherRealtimeClient } from "./clients/realtime/pusher.client";
 
 const app = server.getApp();
 
+// Public health check
+healthRoutes(app);
+
 // Controller layer: instantiate real DynamoDB repositories and inject
 // them into services. The service layer only depends on repo ports.
 const conversationRepo = new ConversationRepository();
