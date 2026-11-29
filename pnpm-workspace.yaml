@@ -5,3 +5,4 @@ allowBuilds:
 
 overrides:
   cookie: 1.0.2
+  jose: 5.10.0
