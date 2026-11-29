@@ -16,6 +16,11 @@ provider:
   environment:
     DYNAMODB_TABLE: ${env:DYNAMODB_TABLE}
     ARTIFACTS_BUCKET: ${env:S3_BUCKET}
+    JWT_SECRET: ${env:JWT_SECRET}
+    PUSHER_APP_ID: ${env:PUSHER_APP_ID, ''}
+    PUSHER_KEY: ${env:PUSHER_KEY, ''}
+    PUSHER_SECRET: ${env:PUSHER_SECRET, ''}
+    PUSHER_CLUSTER: ${env:PUSHER_CLUSTER, 'ap1'}
 
   tags:
     Project: serverless

@@ -234,7 +234,23 @@ LAMBDA_ROLE_ARN
 DYNAMODB_TABLE
 LAMBDA_LAYER_NAME
 LAMBDA_FUNCTION_NAME
+JWT_SECRET
+PUSHER_APP_ID      # optional
+PUSHER_KEY         # optional
+PUSHER_SECRET      # optional
+PUSHER_CLUSTER     # optional, defaults to ap1
 ```
+
+JWT is required by the deployed API. The Pusher variables are optional; if they are absent, realtime publishing is disabled.
+
+## CI/CD
+
+`.github/workflows/deploy.yml` has two jobs:
+
+- `test` runs in the GitHub environment `test`. It reads `DYNAMODB_TABLE` and AWS credentials from that environment (or repo-level values if environment values are not set), then runs unit and HTTP integration tests. AWS credentials are configured **before** the integration tests.
+- `deploy` runs in the GitHub environment `dev` after `test` passes. It reads deploy credentials, Lambda/S3 variables, `JWT_SECRET`, and Pusher secrets, then deploys with Serverless Framework.
+
+Repository-level secrets/variables are visible to both jobs. Environment-level values with the same name override them.
 
 Terraform state and config live in `iac/dev`. Terraform outputs provide the DynamoDB table, S3 bucket, IAM role ARN, and IAM credentials used to populate `src/.env.dev`.
 

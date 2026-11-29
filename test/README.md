@@ -23,6 +23,8 @@ aws dynamodb create-table \
 
 The helper refuses to run if `DYNAMODB_TABLE` does not contain `test`, so the dev table can never be written to. Each test uses unique ids, and the records it creates are **kept** in the test table after the run. Set `CLEANUP_TEST_DB=1` when you do want the tracked items removed instead.
 
+In CI, the `test` job supplies `DYNAMODB_TABLE` as an environment variable from the GitHub `test` environment, so `src/.env.test` is not needed on the runner.
+
 ## Commands
 
 ```bash

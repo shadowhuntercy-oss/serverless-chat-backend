@@ -12,18 +12,16 @@ concurrency:
   group: lambda-deploy-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  NODE_VERSION: "20"
-  AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
-  STAGE: ${{ vars.STAGE || 'dev' }}
-  S3_BUCKET: ${{ vars.S3_BUCKET }}
-  LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
-  LAMBDA_LAYER_NAME: ${{ vars.LAMBDA_LAYER_NAME }}
-  RESOURCE_PREFIX: ${{ vars.RESOURCE_PREFIX }}
-
 jobs:
-  deploy:
+  test:
+    name: Test
     runs-on: ubuntu-latest
+    environment: test
+    env:
+      NODE_VERSION: "20"
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
+      STAGE: ${{ vars.STAGE || 'test' }}
+      DYNAMODB_TABLE: ${{ vars.DYNAMODB_TABLE }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,21 +40,75 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check test configuration
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          : "${DYNAMODB_TABLE:?Set the test DYNAMODB_TABLE environment variable}"
+          : "${AWS_ACCESS_KEY_ID:?Set the AWS_ACCESS_KEY_ID secret}"
+          : "${AWS_SECRET_ACCESS_KEY:?Set the AWS_SECRET_ACCESS_KEY secret}"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
       - name: Unit tests
         run: pnpm test:unit
 
       - name: Integration tests
         run: pnpm test:integration
 
+  deploy:
+    name: Deploy Lambda
+    needs: test
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      NODE_VERSION: "20"
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
+      STAGE: ${{ vars.STAGE || 'dev' }}
+      S3_BUCKET: ${{ vars.S3_BUCKET }}
+      LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
+      LAMBDA_LAYER_NAME: ${{ vars.LAMBDA_LAYER_NAME }}
+      RESOURCE_PREFIX: ${{ vars.RESOURCE_PREFIX }}
+      DYNAMODB_TABLE: ${{ vars.DYNAMODB_TABLE }}
+      JWT_SECRET: ${{ secrets.JWT_SECRET }}
+      PUSHER_APP_ID: ${{ secrets.PUSHER_APP_ID }}
+      PUSHER_KEY: ${{ secrets.PUSHER_KEY }}
+      PUSHER_SECRET: ${{ secrets.PUSHER_SECRET }}
+      PUSHER_CLUSTER: ${{ secrets.PUSHER_CLUSTER || vars.PUSHER_CLUSTER || 'ap1' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Check required configuration and credentials
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         run: |
-          : "${S3_BUCKET:?Set the S3_BUCKET repository variable}"
-          : "${LAMBDA_FUNCTION_NAME:?Set the LAMBDA_FUNCTION_NAME repository variable}"
-          : "${AWS_ACCESS_KEY_ID:?Set the AWS_ACCESS_KEY_ID repository secret}"
-          : "${AWS_SECRET_ACCESS_KEY:?Set the AWS_SECRET_ACCESS_KEY repository secret}"
+          : "${S3_BUCKET:?Set the S3_BUCKET variable}"
+          : "${LAMBDA_FUNCTION_NAME:?Set the LAMBDA_FUNCTION_NAME variable}"
+          : "${JWT_SECRET:?Set the JWT_SECRET secret}"
+          : "${AWS_ACCESS_KEY_ID:?Set the AWS_ACCESS_KEY_ID secret}"
+          : "${AWS_SECRET_ACCESS_KEY:?Set the AWS_SECRET_ACCESS_KEY secret}"
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -79,5 +131,10 @@ jobs:
           export LAMBDA_LAYER_NAME
           export DYNAMODB_TABLE
           export LAMBDA_ROLE_ARN
+          export JWT_SECRET
+          export PUSHER_APP_ID
+          export PUSHER_KEY
+          export PUSHER_SECRET
+          export PUSHER_CLUSTER
 
           pnpm deploy:lambda
