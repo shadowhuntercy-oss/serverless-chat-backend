@@ -1,0 +1,241 @@
+# Serverless TypeScript API
+
+Fastify API running on AWS Lambda with DynamoDB, JWT auth, DynamoDB transactions, and Pusher Channels realtime events.
+
+## Stack
+
+- **Runtime:** Node.js 20 (matches `serverless.yml`)
+- **Framework:** Fastify 5, `@fastify/aws-lambda`
+- **Language:** TypeScript (strict mode)
+- **Database:** DynamoDB single-table design using `PK` / `SK` string keys
+- **Auth:** JWT with `jose`
+- **Validation:** Zod DTOs
+- **Realtime:** Pusher Channels via `pusher`
+- **Infra:** Terraform (`iac/dev`) + Serverless Framework (`serverless.yml`)
+- **Tests:** Node's built-in test runner + Supertest
+
+## Project layout
+
+```text
+src/
+  api/                  # Controllers, routes, DTOs, Swagger docs
+    auth/
+    conversation/
+    health/
+    message/
+    user/
+  clients/realtime/     # Pusher adapter, RealtimePort, mock, TOPIC enum
+  db/                   # DynamoDB client and transaction unit-of-work
+  models/               # Zod schemas and inferred domain types
+  repositories/         # Repo ports, DynamoDB implementations, in-memory mocks
+  scripts/              # Seed script
+  services/             # Domain use-cases (auth, conversations, messages, users)
+  types/                # Ambient TS declarations
+  app.ts                # Production dependency wiring and route registration
+  handler.ts            # Lambda handler
+  server.ts             # Fastify instance + local server helper
+  .env.dev              # Dev config (gitignored)
+  .env.test             # Test config (gitignored)
+test/
+  unit/                 # Service/client tests using mocks
+  integration/http/     # HTTP tests with real repos against the test table
+  helpers/              # Fixtures, fake transaction, DynamoDB cleanup
+  README.md             # Test-specific setup and conventions
+iac/dev/                # Terraform for DynamoDB, IAM, S3, API Gateway inputs
+scripts/zip.py          # Zip helper used by build scripts
+```
+
+## Prerequisites
+
+- Node.js 20+
+- `pnpm` (or npm; `pnpm-lock.yaml` is committed)
+- AWS CLI with the profile referenced by `AWS_PROFILE`
+- Terraform, if you want to create/update infrastructure from `iac/dev`
+- Python 3, for the zip scripts
+- A DynamoDB test table named `serverless-test-items` in `ap-southeast-2` with `PK`/`SK` string keys
+
+Install dependencies:
+
+```bash
+pnpm install
+```
+
+## Configuration
+
+Two env files are used:
+
+- `src/.env.dev` — loaded explicitly by `src/server.ts` for local/dev runs
+- `src/.env.test` — loaded with `override: true` by the HTTP integration test helper
+
+Neither file is committed (`.env.*` is in `.gitignore`). Fill them with your own values.
+
+Key groups:
+
+```text
+AWS_REGION, REGION, AWS_PROFILE
+DYNAMODB_TABLE, DYNAMODB_TABLE_ARN, DYNAMODB_ENDPOINT, DB_TYPE
+S3_BUCKET_NAME, S3_BUCKET_ARN, S3_BUCKET_REGION, S3_ENDPOINT
+JWT_SECRET
+PUSHER_APP_ID, PUSHER_KEY, PUSHER_SECRET, PUSHER_CLUSTER
+```
+
+Pusher notes:
+
+- Leave the `PUSHER_*` variables unset to disable realtime publishing.
+- Choose a Pusher cluster based on where your users are, not your AWS region. For Malaysia, `ap1` (Singapore) is the usual choice.
+- Use the same cluster value in your client (`pusher-js`) and on the server.
+
+Never paste real secrets into source code or commit env files. Rotate any credential that has been shared.
+
+## Running locally
+
+```bash
+npm run dev        # starts Fastify on http://localhost:3000
+npm run typecheck  # tsc --noEmit
+npm run build      # compile to dist/
+npm run seed       # seed sample users/channels/conversations/messages into the dev table
+```
+
+The production Lambda entry point is `dist/handler.handler`.
+
+## API
+
+Routes registered by `src/app.ts`:
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `POST` | `/auth/register` | Public | Register a user |
+| `POST` | `/auth/login` | Public | Login and receive a JWT |
+| `GET` | `/conversations` | Bearer | List conversations, optionally `?channelId=` |
+| `GET` | `/conversations/:id` | Bearer | Get one conversation |
+| `POST` | `/conversations` | Public | Create a conversation |
+| `GET` | `/users/:userId/conversations` | Bearer | List conversations for a user |
+| `GET` | `/conversations/:id/messages` | Bearer | List messages, newest first |
+| `POST` | `/conversations/:id/messages` | Bearer | Send a message |
+
+Additional route modules exist for `GET /health` and `GET /users`; they are registered by the HTTP integration test app in `test/integration/helpers/http-app.ts`.
+
+Swagger schemas are defined in each route folder as `*.swagger.ts`. No Swagger UI is mounted yet.
+
+### Auth
+
+Register:
+
+```bash
+curl -X POST http://localhost:3000/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"alice","email":"alice@example.com","password":"secret123"}'
+```
+
+Login:
+
+```bash
+curl -X POST http://localhost:3000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"alice@example.com","password":"secret123"}'
+```
+
+Use the returned token as `Authorization: Bearer <token>` on protected routes.
+
+### Conversations
+
+Create:
+
+```bash
+curl -X POST http://localhost:3000/conversations \
+  -H 'Content-Type: application/json' \
+  -d '{"channelId":"c1","participantIds":["u1","u2"]}'
+```
+
+A conversation stores:
+
+```ts
+{
+  channelId: string
+  participants: string[]
+  participantNames: string[]
+  lastMessage: string
+  unreadMessage: Record<string, number> // userId -> count
+  createdAt: string
+}
+```
+
+New conversations start with `lastMessage: ""`, zero unread counts for each participant, and names resolved from the users' `username` values. Older rows without these fields are defaulted on read.
+
+### Messages and realtime
+
+Send:
+
+```bash
+curl -X POST http://localhost:3000/conversations/<conversationId>/messages \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <token>' \
+  -d '{"senderId":"u1","content":"hello"}'
+```
+
+`POST /conversations/:id/messages` uses a controller-managed unit of work:
+
+1. `MessageController` calls `beginTransaction()`.
+2. `MessageService` validates the conversation and enqueues two writes: put the message, update the conversation's `lastMessage` and `unreadMessage`.
+3. The controller calls `commit()`; both writes succeed or fail together via DynamoDB `TransactWriteCommand`.
+4. After commit, a `TOPIC.PRIVATE_MESSAGE` event is published through `RealtimePort` to each non-sender participant's userId channel.
+
+The event payload contains `conversationId`, `messageId`, `senderId`, `content`, and `createdAt`. Realtime delivery is a post-commit side effect, so a Pusher outage does not roll back a stored message.
+
+## Testing
+
+See [`test/README.md`](test/README.md) for full details.
+
+```bash
+npm run test:unit        # services/clients with mock repos, no AWS access
+npm run test:integration # HTTP tests with real repos against the test table
+npm test                 # both suites
+npm run test:watch       # watch unit tests
+```
+
+Integration tests:
+
+- use `src/.env.test` and require `DYNAMODB_TABLE` to contain `test`
+- inject `RealtimeClientMock`, so no Pusher network calls are made
+- keep records in the test table after each run by design
+- delete tracked records only when `CLEANUP_TEST_DB=1`
+
+Create the test table once if it does not exist:
+
+```bash
+aws dynamodb create-table \
+  --table-name serverless-test-items \
+  --region ap-southeast-2 \
+  --attribute-definitions AttributeName=PK,AttributeType=S AttributeName=SK,AttributeType=S \
+  --key-schema AttributeName=PK,KeyType=HASH AttributeName=SK,KeyType=RANGE \
+  --billing-mode PAY_PER_REQUEST
+```
+
+All HTTP tests use the shared Supertest helper at `test/integration/helpers/request.ts`.
+
+## Build and deploy
+
+```bash
+npm run build:app          # clean and compile dist/
+npm run build:deps         # build .artifacts/layer/nodejs for the Lambda layer
+npm run zip:app            # .artifacts/app.zip
+npm run zip:package        # package.zip containing the prod layer
+npm run package:serverless # serverless package
+npm run deploy:lambda      # serverless deploy
+```
+
+`serverless.yml` expects these environment variables at deploy time:
+
+```text
+AWS_REGION
+STAGE
+S3_BUCKET
+LAMBDA_ROLE_ARN
+DYNAMODB_TABLE
+LAMBDA_LAYER_NAME
+LAMBDA_FUNCTION_NAME
+```
+
+Terraform state and config live in `iac/dev`. Terraform outputs provide the DynamoDB table, S3 bucket, IAM role ARN, and IAM credentials used to populate `src/.env.dev`.
+
+`dist/` and `.artifacts/` are generated output and are ignored by Git.

@@ -1,0 +1,12 @@
+secret.json
+*.env
+.env.*
+.artifacts/
+.serverless/
+dist/
+*.tfplan
+*.tfstate
+*.tfstate.*
+.terraform/
+dist/
+node_modules/

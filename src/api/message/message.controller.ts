@@ -1,0 +1,77 @@
+import { FastifyReply, FastifyRequest } from "fastify";
+import { MessageService } from "../../services/message.service";
+import { beginTransaction } from "../../db/transaction";
+import { RealtimePort } from "../../clients/realtime/realtime.port";
+import { TOPIC } from "../../clients/realtime/topics";
+import {
+  MessageParams,
+  MessageParamsSchema,
+  SendMessageRequest,
+  SendMessageRequestSchema,
+} from "./message.dto";
+
+export class MessageController {
+  constructor(
+    private readonly service: MessageService,
+    private readonly realtime?: RealtimePort
+  ) {}
+
+  /** GET /conversations/:id/messages */
+  async listMessages(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<unknown> {
+    const params = MessageParamsSchema.parse(request.params) as MessageParams;
+    const messages = await this.service.listMessages(params.id);
+    return reply.send(messages);
+  }
+
+  /** POST /conversations/:id/messages */
+  async sendMessage(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<unknown> {
+    const params = MessageParamsSchema.parse(request.params) as MessageParams;
+    const body = SendMessageRequestSchema.parse(request.body) as SendMessageRequest;
+
+    // The controller owns the transaction lifecycle: services enqueue writes,
+    // and only the controller commits (or discards) the whole unit of work.
+    const transaction = beginTransaction();
+    try {
+      const { message, recipients } = await this.service.sendMessage(
+        params.id,
+        { senderId: body.senderId, content: body.content },
+        transaction
+      );
+      await transaction.commit();
+
+      // Realtime delivery is a post-commit side effect: a provider outage must
+      // not undo a message that is already durably stored. Each participant
+      // subscribes to a channel named with their own userId.
+      if (this.realtime) {
+        for (const userId of recipients) {
+          try {
+            await this.realtime.publish({
+              channel: userId,
+              event: TOPIC.PRIVATE_MESSAGE,
+              payload: {
+                conversationId: params.id,
+                messageId: message.SK.replace(/^MESSAGE#/, ""),
+                senderId: message.senderId,
+                content: message.content,
+                createdAt: message.createdAt,
+              },
+            });
+          } catch (error) {
+            console.error("Failed to publish realtime message event", error);
+          }
+        }
+      }
+
+      return reply.code(201).send(message);
+    } catch (error) {
+      transaction.rollback();
+      throw error;
+    }
+  }
+}

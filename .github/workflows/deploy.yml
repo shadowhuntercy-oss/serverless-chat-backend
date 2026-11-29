@@ -1,0 +1,83 @@
+name: Test and deploy Lambda
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lambda-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "20"
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
+  STAGE: ${{ vars.STAGE || 'dev' }}
+  S3_BUCKET: ${{ vars.S3_BUCKET }}
+  LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
+  LAMBDA_LAYER_NAME: ${{ vars.LAMBDA_LAYER_NAME }}
+  RESOURCE_PREFIX: ${{ vars.RESOURCE_PREFIX }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Unit tests
+        run: pnpm test:unit
+
+      - name: Integration tests
+        run: pnpm test:integration
+
+      - name: Check required configuration and credentials
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          : "${S3_BUCKET:?Set the S3_BUCKET repository variable}"
+          : "${LAMBDA_FUNCTION_NAME:?Set the LAMBDA_FUNCTION_NAME repository variable}"
+          : "${AWS_ACCESS_KEY_ID:?Set the AWS_ACCESS_KEY_ID repository secret}"
+          : "${AWS_SECRET_ACCESS_KEY:?Set the AWS_SECRET_ACCESS_KEY repository secret}"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Build and deploy Lambda with Serverless
+        run: |
+          set -euo pipefail
+
+          RESOURCE_PREFIX="${RESOURCE_PREFIX:-${LAMBDA_FUNCTION_NAME%-lambda}}"
+          LAMBDA_LAYER_NAME="${LAMBDA_LAYER_NAME:-${RESOURCE_PREFIX}-deps}"
+          DYNAMODB_TABLE="${DYNAMODB_TABLE:-${RESOURCE_PREFIX}-items}"
+          AWS_ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          LAMBDA_ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/${RESOURCE_PREFIX}-lambda-execution"
+
+          export RESOURCE_PREFIX
+          export LAMBDA_LAYER_NAME
+          export DYNAMODB_TABLE
+          export LAMBDA_ROLE_ARN
+
+          pnpm deploy:lambda

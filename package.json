@@ -1,0 +1,50 @@
+{
+  "name": "serverless",
+  "version": "1.0.0",
+  "description": "Serverless TypeScript application with Fastify on AWS Lambda",
+  "main": "dist/handler.js",
+  "scripts": {
+    "setup": "ts-node src/scripts/setup-infrastructure.ts",
+    "setup:infra": "ts-node src/scripts/setup-infrastructure.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:app": "npm run clean:dist && NODE_ENV=production npm run build",
+    "build:deps": "npm run clean:package && mkdir -p .artifacts/layer/nodejs && cp package.json pnpm-lock.yaml .artifacts/layer/nodejs/ && pnpm install --prod --frozen-lockfile --node-linker=hoisted --dir .artifacts/layer/nodejs && rm -f .artifacts/layer/nodejs/package.json .artifacts/layer/nodejs/pnpm-lock.yaml .artifacts/layer/nodejs/node_modules/.modules.yaml .artifacts/layer/nodejs/node_modules/.pnpm-workspace-state-v1.json && find .artifacts/layer/nodejs/node_modules -type f \\( -name '*.d.ts' -o -name '*.map' \\\\) -delete && rm -rf .artifacts/layer/nodejs/node_modules/.bin .artifacts/layer/nodejs/node_modules/.pnpm",
+    "clean:dist": "rm -rf dist",
+    "clean:artifacts": "rm -rf .artifacts",
+    "clean:app": "rm -rf dist .artifacts/app.zip",
+    "zip:app": "npm run build:app && python3 scripts/zip.py .artifacts/app.zip package.json dist",
+    "zip:package": "npm run build:deps && cd .artifacts/layer && python3 ../../scripts/zip.py ../package.zip nodejs",
+    "package:serverless": "npm run build:app && npm run build:deps && serverless package",
+    "deploy:lambda": "npm run build:app && npm run build:deps && serverless deploy",
+    "start": "ts-node src/handler.ts",
+    "dev": "ts-node src/app.ts",
+    "seed": "ts-node src/scripts/seed.ts",
+    "test:unit": "JWT_SECRET=test-secret-key-for-unit-tests node -r ts-node/register --test 'test/unit/**/*.spec.ts'",
+    "test:integration": "JWT_SECRET=test-secret-key-for-unit-tests node -r ts-node/register --test 'test/integration/**/*.test.ts'",
+    "test": "JWT_SECRET=test-secret-key-for-unit-tests node -r ts-node/register --test 'test/unit/**/*.spec.ts' --test 'test/integration/**/*.test.ts'",
+    "test:watch": "JWT_SECRET=test-secret-key-for-unit-tests node -r ts-node/register --test --watch 'test/unit/**/*.spec.ts'"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1176.0",
+    "@aws-sdk/client-iam": "^3.1176.0",
+    "@aws-sdk/client-s3": "^3.1176.0",
+    "@aws-sdk/lib-dynamodb": "^3.1177.0",
+    "@fastify/aws-lambda": "^6.4.2",
+    "dotenv": "^16.6.1",
+    "fastify": "^5.12.8",
+    "jose": "^6.2.18",
+    "pusher": "^5.3.4",
+    "supertest": "^7.3.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "serverless": "^3.40.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  }
+}

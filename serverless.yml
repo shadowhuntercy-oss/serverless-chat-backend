@@ -1,0 +1,59 @@
+service: serverless
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  region: ${env:AWS_REGION, 'ap-southeast-2'}
+  stage: ${env:STAGE, 'dev'}
+
+  deploymentBucket:
+    name: ${env:S3_BUCKET}
+
+  # IAM role is created by Terraform in iac/dev/iam.tf.
+  iam:
+    role: ${env:LAMBDA_ROLE_ARN}
+
+  environment:
+    DYNAMODB_TABLE: ${env:DYNAMODB_TABLE}
+    ARTIFACTS_BUCKET: ${env:S3_BUCKET}
+
+  tags:
+    Project: serverless
+    Stage: ${self:provider.stage}
+    ManagedBy: serverless
+
+package:
+  patterns:
+    - '!**'
+    - 'dist/**'
+    - 'package.json'
+
+layers:
+  deps:
+    name: ${env:LAMBDA_LAYER_NAME}
+    path: .artifacts/layer
+    description: Production dependencies
+    compatibleRuntimes:
+      - nodejs20.x
+    compatibleArchitectures:
+      - x86_64
+    package:
+      patterns:
+        - '!**'
+        - 'nodejs/**'
+
+functions:
+  api:
+    name: ${env:LAMBDA_FUNCTION_NAME}
+    handler: dist/handler.handler
+    timeout: 30
+    memorySize: 256
+    layers:
+      - !Ref DepsLambdaLayer
+    events:
+      - http:
+          path: /{proxy+}
+          method: any
+      - http:
+          path: /
+          method: any
