@@ -9,7 +9,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:app": "npm run clean:dist && NODE_ENV=production npm run build",
-    "build:deps": "npm run clean:package && mkdir -p .artifacts/layer/nodejs && cp package.json pnpm-lock.yaml .artifacts/layer/nodejs/ && pnpm install --prod --frozen-lockfile --node-linker=hoisted --dir .artifacts/layer/nodejs && rm -f .artifacts/layer/nodejs/package.json .artifacts/layer/nodejs/pnpm-lock.yaml .artifacts/layer/nodejs/node_modules/.modules.yaml .artifacts/layer/nodejs/node_modules/.pnpm-workspace-state-v1.json && find .artifacts/layer/nodejs/node_modules -type f \\( -name '*.d.ts' -o -name '*.map' \\) -delete && rm -rf .artifacts/layer/nodejs/node_modules/.bin .artifacts/layer/nodejs/node_modules/.pnpm",
+    "build:deps": "npm run clean:package && mkdir -p .artifacts/layer/nodejs && cp package.json pnpm-lock.yaml .artifacts/layer/nodejs/ && pnpm install --prod --frozen-lockfile --node-linker=hoisted --ignore-workspace --dir .artifacts/layer/nodejs && rm -f .artifacts/layer/nodejs/package.json .artifacts/layer/nodejs/pnpm-lock.yaml .artifacts/layer/nodejs/node_modules/.modules.yaml .artifacts/layer/nodejs/node_modules/.pnpm-workspace-state-v1.json && find .artifacts/layer/nodejs/node_modules -type f \\( -name '*.d.ts' -o -name '*.map' \\) -delete && rm -rf .artifacts/layer/nodejs/node_modules/.bin .artifacts/layer/nodejs/node_modules/.pnpm",
     "clean:dist": "rm -rf dist",
     "clean:artifacts": "rm -rf .artifacts",
     "clean:package": "rm -rf .artifacts/layer .artifacts/package.zip",
