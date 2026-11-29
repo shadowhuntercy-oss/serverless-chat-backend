@@ -2,3 +2,6 @@ allowBuilds:
   serverless: true
   aws-sdk: true
   es5-ext: true
+
+overrides:
+  cookie: 1.0.2
