@@ -33,3 +33,5 @@ npm run test:integration # HTTP endpoints against the test table
 npm test                 # both suites
 npm run typecheck
 ```
+
+The scripts use `find` to expand test files so they work on Node 20, which does not expand quoted globs passed to `node --test`.
