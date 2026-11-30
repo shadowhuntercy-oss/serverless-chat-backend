@@ -86,8 +86,9 @@ Use a new physical table and backfill:
    ```
 
    The script maps users, conversations, messages and channels to the new
-   entity keys, GSI1 link/listing items, and conditional email/username lookup
-   items. The target table should be empty.
+   entity keys, GSI1 link/listing items, conditional email/username lookup
+   items, and one `UNREAD#<userId>` counter per conversation participant (seeded
+   from the legacy `unreadMessage` map). The target table should be empty.
 
 4. Verify counts and a few queries:
 

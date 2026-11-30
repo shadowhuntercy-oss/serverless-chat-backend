@@ -84,6 +84,7 @@ describe("HTTP /conversations (real repositories + test DynamoDB)", () => {
     const conversation = makeConversation(runId("conv"), {
       channelId: runId("channel"),
       participants: [participantId],
+      unreadMessage: { [participantId]: 0 },
     });
     await conversations.create(conversation);
     cleanup.track(conversation);
@@ -98,7 +99,7 @@ describe("HTTP /conversations (real repositories + test DynamoDB)", () => {
     assert.deepEqual(response.body.participants, [participantId]);
     assert.deepEqual(response.body.participantNames, ["user-1"]);
     assert.equal(response.body.lastMessage, "");
-    assert.deepEqual(response.body.unreadMessage, { "user-1": 0 });
+    assert.deepEqual(response.body.unreadMessage, { [participantId]: 0 });
   });
 
   it("GET /conversations/:id returns 404 for an unknown id", async () => {

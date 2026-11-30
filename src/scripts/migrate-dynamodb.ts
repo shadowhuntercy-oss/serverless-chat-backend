@@ -85,6 +85,9 @@ export function mapLegacyItem(item: LegacyItem): MappedItem | null {
         ...ConversationRepository.links(conversation).map((link) => ({
           item: link,
         })),
+        ...ConversationRepository.unreadCounters(conversation).map((counter) => ({
+          item: counter,
+        })),
       ],
     };
   }
@@ -165,13 +168,17 @@ async function migrate(): Promise<void> {
     mappedCount += 1;
     itemCount += mapped.entries.length;
     if (apply) {
-      await client.send(
-        new TransactWriteCommand({
-          TransactItems: mapped.entries.map((entry) => ({
-            Put: { TableName: target, Item: entry.item },
-          })),
-        }),
-      );
+      // DynamoDB allows at most 100 actions per transaction. Backfills are
+      // one-off, so chunking is preferable to failing on large conversations.
+      for (let i = 0; i < mapped.entries.length; i += 100) {
+        await client.send(
+          new TransactWriteCommand({
+            TransactItems: mapped.entries.slice(i, i + 100).map((entry) => ({
+              Put: { TableName: target, Item: entry.item },
+            })),
+          }),
+        );
+      }
     }
     console.log(
       `  ${mapped.label}: ${mapped.entries.length} item(s) ` +

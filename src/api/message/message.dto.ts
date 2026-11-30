@@ -6,9 +6,12 @@ export const MessageParamsSchema = z.object({
 });
 export type MessageParams = z.infer<typeof MessageParamsSchema>;
 
-/** Request body for POST /conversations/:id/messages */
+/**
+ * Request body for POST /conversations/:id/messages.
+ * The sender is never taken from the body: it comes from the JWT so unread
+ * counters cannot be manipulated by spoofing `senderId`.
+ */
 export const SendMessageRequestSchema = z.object({
-  senderId: z.string().min(1),
   content: z.string().min(1).max(1000),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;

@@ -5,19 +5,35 @@ import { Conversation } from "../models/conversation.model";
 export class ConversationService {
   constructor(private readonly repo: ConversationRepoPort, private readonly userRepo: UserRepoPort) {}
 
-  /** Fill in metadata for rows written before the fields were introduced. */
-  private withMetadata(conversation: Conversation): Conversation {
+  /**
+   * Fill in metadata for older rows and overlay the atomic per-user counters.
+   * `conversation.unreadMessage` is kept as a legacy fallback for users that
+   * have no counter item yet; counters win when present.
+   */
+  private async withMetadata(conversation: Conversation): Promise<Conversation> {
+    const conversationId = conversation.PK.replace(/^CONVERSATION#/, "");
+    const counts = await this.repo.getUnreadCounts(conversationId);
+    const unreadMessage: Record<string, number> = {};
+
+    for (const [userId, count] of Object.entries(conversation.unreadMessage ?? {})) {
+      unreadMessage[userId] = count;
+    }
+    for (const [userId, count] of Object.entries(counts)) {
+      unreadMessage[userId] = count;
+    }
+
     return {
       ...conversation,
       participantNames: conversation.participantNames ?? [],
       lastMessage: conversation.lastMessage ?? "",
-      unreadMessage: conversation.unreadMessage ?? {},
+      unreadMessage,
     };
   }
 
   /** List all conversations seeded in the sample data. */
   async listConversations(): Promise<Conversation[]> {
-    return (await this.repo.listConversations()).map((c) => this.withMetadata(c));
+    const conversations = await this.repo.listConversations();
+    return Promise.all(conversations.map((c) => this.withMetadata(c)));
   }
 
   /** Get a single conversation by id. */
@@ -28,12 +44,14 @@ export class ConversationService {
 
   /** List conversations for a given channel. */
   async listConversationsByChannel(channelId: string): Promise<Conversation[]> {
-    return (await this.repo.findByChannelId(channelId)).map((c) => this.withMetadata(c));
+    const conversations = await this.repo.findByChannelId(channelId);
+    return Promise.all(conversations.map((c) => this.withMetadata(c)));
   }
 
   /** List conversations a user participates in. */
   async listConversationsForUser(userId: string): Promise<Conversation[]> {
-    return (await this.repo.findByParticipant(userId)).map((c) => this.withMetadata(c));
+    const conversations = await this.repo.findByParticipant(userId);
+    return Promise.all(conversations.map((c) => this.withMetadata(c)));
   }
 
   /** Create a new conversation with participant validation */

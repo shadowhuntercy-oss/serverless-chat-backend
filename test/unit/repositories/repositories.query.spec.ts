@@ -196,7 +196,7 @@ describe("repositories use indexed reads (no table scans)", () => {
     );
   });
 
-  it("writes conversation link items atomically with the conversation", async () => {
+  it("writes conversation links and atomic unread counters with the conversation", async () => {
     const client = new FakeClient();
     const repo = new ConversationRepository(options(client));
     const conversation = makeConversation("conv1", {
@@ -214,7 +214,24 @@ describe("repositories use indexed reads (no table scans)", () => {
       "LINK#CHANNEL#c1",
       "LINK#PARTICIPANT#u1",
       "LINK#PARTICIPANT#u2",
+      "UNREAD#u1",
+      "UNREAD#u2",
     ]);
     assert.equal(client.countOf(ScanCommand), 0);
+  });
+
+  it("reads unread counters with a Query on the conversation partition", async () => {
+    const client = new FakeClient();
+    client.queryItems = [
+      { PK: "CONVERSATION#conv1", SK: "UNREAD#u1", userId: "u1", count: 3 },
+      { PK: "CONVERSATION#conv1", SK: "UNREAD#u2", userId: "u2", count: 0 },
+    ];
+    const repo = new ConversationRepository(options(client));
+
+    assert.deepEqual(await repo.getUnreadCounts("conv1"), { u1: 3, u2: 0 });
+    assert.equal(client.countOf(ScanCommand), 0);
+    assert.deepEqual(client.queries()[0].input.KeyConditionExpression,
+      "#pk = :pk AND begins_with(#sk, :sk)",
+    );
   });
 });

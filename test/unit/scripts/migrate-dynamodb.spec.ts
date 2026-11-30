@@ -43,10 +43,23 @@ describe("legacy DynamoDB item mapping", () => {
         "LINK#CHANNEL#c1",
         "LINK#PARTICIPANT#u1",
         "LINK#PARTICIPANT#u2",
+        "UNREAD#u1",
+        "UNREAD#u2",
       ],
     );
     const participantLink = mapped.entries[4].item as Record<string, unknown>;
     assert.equal(participantLink.GSI1PK, "PARTICIPANT#u2");
+    const counters = mapped.entries.slice(-2).map((entry) => entry.item);
+    assert.deepEqual(
+      counters.map((item) => ({
+        SK: item.SK,
+        count: (item as Record<string, unknown>).count,
+      })),
+      [
+        { SK: "UNREAD#u1", count: 0 },
+        { SK: "UNREAD#u2", count: 1 },
+      ],
+    );
   });
 
   it("maps a message with a time-sorted GSI key", () => {

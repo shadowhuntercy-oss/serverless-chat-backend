@@ -9,4 +9,6 @@ export interface ConversationRepoPort
   listConversations(): Promise<Conversation[]>;
   findByChannelId(channelId: string): Promise<Conversation[]>;
   findByParticipant(userId: string): Promise<Conversation[]>;
+  /** Atomic per-user unread counters for a conversation, keyed by userId. */
+  getUnreadCounts(conversationId: string): Promise<Record<string, number>>;
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { MessageRepoPort } from "../repositories/message/message.repo.port";
-import { withMessageGsi1 } from "../db/table-design";
+import { UnreadCounter, withMessageGsi1 } from "../db/table-design";
 import { ConversationRepoPort } from "../repositories/conversation/conversation.repo.port";
 import { Message } from "../models/message.model";
 import { WriteTransaction } from "../db/transaction";
@@ -50,16 +50,21 @@ export class MessageService {
       (participantId) => participantId !== input.senderId
     );
 
-    const unreadMessage = { ...(conversation.unreadMessage ?? {}) };
-    for (const participantId of recipients) {
-      unreadMessage[participantId] = (unreadMessage[participantId] ?? 0) + 1;
-    }
-
+    // `ADD` on a per-user counter item is atomic in DynamoDB. The old
+    // read-modify-write of conversation.unreadMessage could lose counts when
+    // two messages were sent concurrently.
     transaction.put(withMessageGsi1(message));
     transaction.update(
       { PK: conversation.PK, SK: conversation.SK },
-      { lastMessage: input.content, unreadMessage }
+      { lastMessage: input.content }
     );
+    for (const participantId of recipients) {
+      transaction.increment(
+        UnreadCounter.key(conversationId, participantId),
+        UnreadCounter.attribute,
+        1
+      );
+    }
 
     return { message, recipients };
   }

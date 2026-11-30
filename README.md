@@ -187,6 +187,8 @@ One overloaded GSI (`GSI1PK` / `GSI1SK`, projection `ALL`) serves every non-key 
 
 Conversations write small `LINK#...` items into the same partition as the conversation, each carrying one GSI1 key; list queries read those links and then `BatchGet` the conversation items. User registration also writes conditional `EMAIL#<email>` / `USERNAME#<username>` lookup items so uniqueness is enforced by DynamoDB, not just by a check-then-write in the service. All list/lookup paths use `Query`/`GetItem`; there are no production table scans.
 
+Unread counts use one counter item per user in the conversation partition: `PK = CONVERSATION#<id>`, `SK = UNREAD#<userId>`, numeric attribute `count`. Sending enqueues `ADD count :one` for every participant except the sender, so concurrent sends cannot lose increments. The API still returns an `unreadMessage` map: `ConversationService` reads the counter items with `Query(SK begins_with "UNREAD#")` and overlays them on the legacy conversation field as a fallback.
+
 Changing the base key schema of an existing table requires creating a new table and migrating/backfilling the GSI and lookup items — Terraform will show a replacement if the deployed dev table still uses `hash_key = "id"`. The stale API Gateway/Lambda resources left over from the Serverless migration have been removed from Terraform state, so `terraform plan` is now cycle-free. See [`docs/dynamodb-migration.md`](docs/dynamodb-migration.md) before applying the table replacement; it documents both the empty-dev-table path and the backfill path for non-empty environments.
 
 ### Messages and realtime
@@ -197,14 +199,16 @@ Send:
 curl -X POST http://localhost:3000/conversations/<conversationId>/messages \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer <token>' \
-  -d '{"senderId":"u1","content":"hello"}'
+  -d '{"content":"hello"}'
 ```
+
+The sender is always the `userID` claim in the Bearer token; a body `senderId` is ignored, so a client cannot spoof who is excluded from unread counts.
 
 `POST /conversations/:id/messages` uses a controller-managed unit of work:
 
-1. `MessageController` calls `beginTransaction()`.
-2. `MessageService` validates the conversation and enqueues two writes: put the message, update the conversation's `lastMessage` and `unreadMessage`.
-3. The controller calls `commit()`; both writes succeed or fail together via DynamoDB `TransactWriteCommand`.
+1. `MessageController` reads the sender from `request.user` and calls `beginTransaction()`.
+2. `MessageService` validates the conversation and enqueues: put the message, update the conversation's `lastMessage`, and `ADD` one to each non-sender's unread counter item.
+3. The controller calls `commit()`; all writes succeed or fail together via DynamoDB `TransactWriteCommand`.
 4. After commit, a `TOPIC.PRIVATE_MESSAGE` event is published through `RealtimePort` to each non-sender participant's userId channel.
 
 The event payload contains `conversationId`, `messageId`, `senderId`, `content`, and `createdAt`. Realtime delivery is a post-commit side effect, so a Pusher outage does not roll back a stored message.

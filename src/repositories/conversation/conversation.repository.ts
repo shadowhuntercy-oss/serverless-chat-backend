@@ -7,6 +7,7 @@ import {
   GSI1,
   Gsi1Pk,
   Gsi1Sk,
+  UnreadCounter,
   gsi1Key,
 } from "../../db/table-design";
 import { Conversation } from "../../models/conversation.model";
@@ -63,13 +64,31 @@ export class ConversationRepository extends BaseRepository<
     ];
   }
 
-  /** Keep the conversation and its GSI link items consistent. */
+  /**
+   * One counter item per participant. DynamoDB `ADD` on `count` is atomic, so
+   * these replace the read-modify-write of `conversation.unreadMessage`.
+   */
+  static unreadCounters(conversation: Conversation): Record<string, unknown>[] {
+    const id = conversation.PK.replace(/^CONVERSATION#/, "");
+
+    return Array.from(new Set(conversation.participants)).map((userId) => ({
+      ...UnreadCounter.key(id, userId),
+      conversationId: id,
+      userId,
+      [UnreadCounter.attribute]: conversation.unreadMessage?.[userId] ?? 0,
+    }));
+  }
+
+  /** Keep the conversation, its GSI links and its unread counters consistent. */
   override async put(item: Conversation): Promise<void> {
     await this.putManyAtomic(
       [
         { item },
         ...ConversationRepository.links(item).map((link) => ({
           item: link as unknown as Conversation,
+        })),
+        ...ConversationRepository.unreadCounters(item).map((counter) => ({
+          item: counter as unknown as Conversation,
         })),
       ],
     );
@@ -110,5 +129,24 @@ export class ConversationRepository extends BaseRepository<
 
   async findByParticipant(userId: string): Promise<Conversation[]> {
     return this.findByGsi1Pk(Gsi1Pk.participant(userId));
+  }
+
+  /** Read the atomic counters back from the conversation's own partition. */
+  async getUnreadCounts(conversationId: string): Promise<Record<string, number>> {
+    const counters = (await this.queryAll({
+      KeyConditionExpression: "#pk = :pk AND begins_with(#sk, :sk)",
+      ExpressionAttributeNames: { "#pk": "PK", "#sk": "SK" },
+      ExpressionAttributeValues: {
+        ":pk": ConversationRepository.pk(conversationId),
+        ":sk": UnreadCounter.skPrefix,
+      },
+    })) as unknown as Array<{ SK: string; count: number }>;
+
+    return Object.fromEntries(
+      counters.map((counter) => [
+        counter.SK.replace(/^UNREAD#/, ""),
+        counter.count,
+      ]),
+    );
   }
 }

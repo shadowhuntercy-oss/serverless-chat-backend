@@ -42,6 +42,21 @@ export const LookupPk = {
   username: (username: string) => `USERNAME#${username}`,
 } as const;
 
+/**
+ * Unread counters live in the conversation partition, one item per user. `ADD`
+ * on `count` is atomic in DynamoDB, so concurrent sends cannot lose updates.
+ * They are read back with Query(SK begins_with "UNREAD#").
+ */
+export const UnreadCounter = {
+  skPrefix: "UNREAD#",
+  sk: (userId: string) => `UNREAD#${userId}`,
+  key: (conversationId: string, userId: string) => ({
+    PK: `CONVERSATION#${conversationId}`,
+    SK: `UNREAD#${userId}`,
+  }),
+  attribute: "count",
+} as const;
+
 /** Add time-sorted GSI keys to a message without changing its GetItem key. */
 export function withMessageGsi1<
   T extends Record<string, unknown> & {

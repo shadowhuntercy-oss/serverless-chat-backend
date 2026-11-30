@@ -40,6 +40,19 @@ describe("MessageService (unit, with mock repos + transaction)", () => {
           key as ConversationKey,
           data as Partial<Conversation>
         );
+      },
+      async (key, attribute, amount) => {
+        const pk = String(key.PK);
+        const sk = String(key.SK);
+        assert.equal(attribute, "count");
+        assert.equal(amount, 1);
+        assert.match(pk, /^CONVERSATION#/);
+        assert.match(sk, /^UNREAD#/);
+        await conversations.incrementUnread(
+          pk.replace("CONVERSATION#", ""),
+          sk.replace("UNREAD#", ""),
+          amount
+        );
       }
     );
     service = new MessageService(messages, conversations);
@@ -80,6 +93,7 @@ describe("MessageService (unit, with mock repos + transaction)", () => {
     assert.deepEqual(result.recipients, ["user-1"]);
     assert.equal(transaction.puts.length, 1);
     assert.equal(transaction.updates.length, 1);
+    assert.equal(transaction.increments.length, 1);
     assert.equal((await messages.list()).length, before);
 
     await transaction.commit();
@@ -129,17 +143,23 @@ describe("MessageService (unit, with mock repos + transaction)", () => {
     assert.deepEqual(storedWithoutGsi, message);
   });
 
-  it("sendMessage updates lastMessage and unread counts on commit", async () => {
+  it("sendMessage updates lastMessage and only increments non-senders on commit", async () => {
     await send("conv1", { senderId: "user-1", content: "first message" });
     let updated = await conversations.findById("conv1");
     assert.equal(updated?.lastMessage, "first message");
     // The sender's own unread count is not incremented.
-    assert.deepEqual(updated?.unreadMessage, { "user-1": 0 });
+    assert.deepEqual(await conversations.getUnreadCounts("conv1"), {
+      "user-1": 0,
+    });
 
     await send("conv1", { senderId: "user-3", content: "second message" });
     updated = await conversations.findById("conv1");
     assert.equal(updated?.lastMessage, "second message");
-    assert.deepEqual(updated?.unreadMessage, { "user-1": 1 });
+    assert.deepEqual(await conversations.getUnreadCounts("conv1"), {
+      "user-1": 1,
+    });
+    // The legacy map is no longer read-modify-written by sendMessage.
+    assert.deepEqual(updated?.unreadMessage, { "user-1": 0 });
   });
 
   it("sendMessage increments unread counts for all non-sender participants", async () => {
@@ -157,7 +177,30 @@ describe("MessageService (unit, with mock repos + transaction)", () => {
 
     const updated = await conversations.findById("conv3");
     assert.equal(updated?.lastMessage, "new message");
-    assert.deepEqual(updated?.unreadMessage, { u1: 3, u2: 0 });
+    assert.deepEqual(await conversations.getUnreadCounts("conv3"), {
+      u1: 3,
+      u2: 0,
+    });
+  });
+
+  it("concurrent sends from a stale conversation do not lose increments", async () => {
+    conversations.seed([
+      makeConversation("conv4", {
+        participants: ["u1", "u2"],
+        unreadMessage: { u1: 0, u2: 0 },
+      }),
+    ]);
+
+    // Both calls read the same conversation before either write is committed.
+    await service.sendMessage("conv4", { senderId: "u2", content: "one" }, transaction);
+    await service.sendMessage("conv4", { senderId: "u2", content: "two" }, transaction);
+    assert.equal(transaction.increments.length, 2);
+    await transaction.commit();
+
+    assert.deepEqual(await conversations.getUnreadCounts("conv4"), {
+      u1: 2,
+      u2: 0,
+    });
   });
 
   it("sendMessage makes the message discoverable through listMessages", async () => {
@@ -178,6 +221,7 @@ describe("MessageService (unit, with mock repos + transaction)", () => {
     );
     assert.equal(transaction.puts.length, 0);
     assert.equal(transaction.updates.length, 0);
+    assert.equal(transaction.increments.length, 0);
     assert.equal((await messages.list()).length, before);
   });
 });

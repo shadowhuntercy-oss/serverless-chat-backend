@@ -45,7 +45,7 @@ describe("HTTP /conversations/:id/messages (real repositories + test DynamoDB)",
     const response = await request
       .post(`/conversations/${conversationId}/messages`)
       .set("Authorization", `Bearer ${token}`)
-      .send({ senderId: runId("sender"), content: "hello over HTTP" });
+      .send({ content: "hello over HTTP", senderId: "user-1" });
 
     assert.equal(response.statusCode, 201);
     assert.equal(response.body.conversationId, conversationId);
@@ -73,6 +73,45 @@ describe("HTTP /conversations/:id/messages (real repositories + test DynamoDB)",
       content: "hello over HTTP",
       createdAt: response.body.createdAt,
     });
+  });
+
+  it("excludes the JWT user from unread increments and ignores a spoofed senderId", async () => {
+    const id = runId("conv");
+    const conversation = makeConversation(id, {
+      participants: ["user-1", "tester"],
+      participantNames: ["user-1", "tester"],
+      unreadMessage: { "user-1": 0, tester: 0 },
+    });
+    await conversations.create(conversation);
+    cleanup.track(conversation);
+
+    const response = await request
+      .post(`/conversations/${id}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "from the JWT user", senderId: "user-1" });
+
+    assert.equal(response.statusCode, 201);
+    assert.equal(response.body.senderId, "tester");
+
+    const stored = await messages.findById(id, response.body.SK.replace("MESSAGE#", ""));
+    assert.ok(stored);
+    cleanup.track(stored);
+
+    const after = await request
+      .get(`/conversations/${id}`)
+      .set("Authorization", `Bearer ${token}`);
+    assert.equal(after.statusCode, 200);
+    assert.deepEqual(after.body.unreadMessage, { "user-1": 1, tester: 0 });
+    assert.deepEqual(
+      realtimeMock.events.at(-1)?.payload,
+      {
+        conversationId: id,
+        messageId: response.body.SK.replace("MESSAGE#", ""),
+        senderId: "tester",
+        content: "from the JWT user",
+        createdAt: response.body.createdAt,
+      },
+    );
   });
 
   it("GET /conversations/:id/messages returns stored messages", async () => {
@@ -110,7 +149,7 @@ describe("HTTP /conversations/:id/messages (real repositories + test DynamoDB)",
     const response = await request
       .post(`/conversations/${missingId}/messages`)
       .set("Authorization", `Bearer ${token}`)
-      .send({ senderId: runId("sender"), content: "nope" });
+      .send({ content: "nope" });
 
     assert.ok(response.statusCode >= 400);
     assert.equal(realtimeMock.events.length, before);

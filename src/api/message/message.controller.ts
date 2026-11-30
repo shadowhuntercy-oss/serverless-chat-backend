@@ -34,13 +34,21 @@ export class MessageController {
     const params = MessageParamsSchema.parse(request.params) as MessageParams;
     const body = SendMessageRequestSchema.parse(request.body) as SendMessageRequest;
 
+    // The authenticated user is the sender. A body-supplied senderId is
+    // deliberately ignored so a caller cannot make the real user's unread
+    // counter look incremented (or avoid incrementing their own).
+    const senderId = request.user?.userID;
+    if (!senderId) {
+      return reply.code(401).send({ message: "Missing token" });
+    }
+
     // The controller owns the transaction lifecycle: services enqueue writes,
     // and only the controller commits (or discards) the whole unit of work.
     const transaction = beginTransaction();
     try {
       const { message, recipients } = await this.service.sendMessage(
         params.id,
-        { senderId: body.senderId, content: body.content },
+        { senderId, content: body.content },
         transaction
       );
       await transaction.commit();

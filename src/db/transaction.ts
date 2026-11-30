@@ -15,13 +15,21 @@ import { getDynamoDBDocumentClient } from "./dynamodb.client";
 export interface WriteTransaction {
   put(item: Record<string, unknown>): void;
   update(key: ItemKey, data: Record<string, unknown>): void;
+  /** Atomically add `amount` to a numeric attribute (creates it if missing). */
+  increment(key: ItemKey, attribute: string, amount: number): void;
   commit(): Promise<void>;
   rollback(): void;
 }
 
 type TransactionOperation =
   | { kind: "put"; item: Record<string, unknown> }
-  | { kind: "update"; key: ItemKey; data: Record<string, unknown> };
+  | { kind: "update"; key: ItemKey; data: Record<string, unknown> }
+  | {
+      kind: "increment";
+      key: ItemKey;
+      attribute: string;
+      amount: number;
+    };
 
 export class DynamoDbWriteTransaction implements WriteTransaction {
   private readonly operations: TransactionOperation[] = [];
@@ -39,6 +47,10 @@ export class DynamoDbWriteTransaction implements WriteTransaction {
     this.operations.push({ kind: "update", key, data });
   }
 
+  increment(key: ItemKey, attribute: string, amount: number): void {
+    this.operations.push({ kind: "increment", key, attribute, amount });
+  }
+
   async commit(): Promise<void> {
     const TransactItems: TransactWriteCommandInput["TransactItems"] = this.operations.map(
       (operation) => {
@@ -48,20 +60,32 @@ export class DynamoDbWriteTransaction implements WriteTransaction {
           };
         }
 
-        const update = buildUpdateExpression(operation.data);
-        if (!update) {
-          throw new Error("Cannot enqueue an empty update in a transaction");
+        if (operation.kind === "update") {
+          const update = buildUpdateExpression(operation.data);
+          if (!update) {
+            throw new Error("Cannot enqueue an empty update in a transaction");
+          }
+          return {
+            Update: {
+              TableName: this.tableName,
+              Key: operation.key,
+              UpdateExpression: update.UpdateExpression,
+              ExpressionAttributeNames: update.ExpressionAttributeNames,
+              ExpressionAttributeValues: update.ExpressionAttributeValues,
+            },
+          };
         }
+
         return {
           Update: {
             TableName: this.tableName,
             Key: operation.key,
-            UpdateExpression: update.UpdateExpression,
-            ExpressionAttributeNames: update.ExpressionAttributeNames,
-            ExpressionAttributeValues: update.ExpressionAttributeValues,
+            UpdateExpression: "ADD #counter :delta",
+            ExpressionAttributeNames: { "#counter": operation.attribute },
+            ExpressionAttributeValues: { ":delta": operation.amount },
           },
         };
-      }
+      },
     );
 
     if (TransactItems.length === 0) {
