@@ -7,7 +7,7 @@ Fastify API running on AWS Lambda with DynamoDB, JWT auth, DynamoDB transactions
 - **Runtime:** Node.js 20 (matches `serverless.yml`)
 - **Framework:** Fastify 5, `@fastify/aws-lambda`
 - **Language:** TypeScript (strict mode)
-- **Database:** DynamoDB single-table design using `PK` / `SK` string keys
+- **Database:** DynamoDB single-table design using `PK` / `SK` string keys plus one overloaded `GSI1` for secondary access patterns
 - **Auth:** JWT with `jose`
 - **Validation:** Zod DTOs
 - **Realtime:** Pusher Channels via `pusher`
@@ -52,7 +52,7 @@ scripts/zip.py          # Zip helper used by build scripts
 - AWS CLI with the profile referenced by `AWS_PROFILE`
 - Terraform, if you want to create/update infrastructure from `iac/dev`
 - Python 3, for the zip scripts
-- A DynamoDB test table named `serverless-test-items` in `ap-southeast-2` with `PK`/`SK` string keys
+- A DynamoDB test table named `serverless-test-items` in `ap-southeast-2` with `PK`/`SK` string keys and the `GSI1` index described below
 
 Install dependencies:
 
@@ -164,6 +164,31 @@ A conversation stores:
 
 New conversations start with `lastMessage: ""`, zero unread counts for each participant, and names resolved from the users' `username` values. Older rows without these fields are defaulted on read.
 
+### DynamoDB key design
+
+All entities live in one table with `PK` (HASH) and `SK` (RANGE). Point reads use exact keys:
+
+| Entity | PK | SK |
+| --- | --- | --- |
+| User | `USER#<id>` | `USER#<id>` |
+| Conversation | `CONVERSATION#<id>` | `CONVERSATION#<id>` |
+| Message | `CONVERSATION#<id>` | `MESSAGE#<id>` |
+
+One overloaded GSI (`GSI1PK` / `GSI1SK`, projection `ALL`) serves every non-key access pattern:
+
+| Access pattern | GSI1PK | GSI1SK |
+| --- | --- | --- |
+| User by username | `USERNAME#<username>` | `USER#<id>` |
+| All users | `USERLIST#ALL` | `<createdAt>#USER#<id>` |
+| Conversations by channel | `CHANNEL#<channelId>` | `<createdAt>#CONVERSATION#<id>` |
+| Conversations by participant | `PARTICIPANT#<userId>` | `<createdAt>#CONVERSATION#<id>` |
+| All conversations | `CONVLIST#ALL` | `<createdAt>#CONVERSATION#<id>` |
+| Messages by conversation | `MESSAGES#<conversationId>` | `<createdAt>#MESSAGE#<id>` |
+
+Conversations write small `LINK#...` items into the same partition as the conversation, each carrying one GSI1 key; list queries read those links and then `BatchGet` the conversation items. User registration also writes conditional `EMAIL#<email>` / `USERNAME#<username>` lookup items so uniqueness is enforced by DynamoDB, not just by a check-then-write in the service. All list/lookup paths use `Query`/`GetItem`; there are no production table scans.
+
+Changing the base key schema of an existing table requires creating a new table and migrating/backfilling the GSI and lookup items — Terraform will show a replacement if the deployed dev table still uses `hash_key = "id"`. The stale API Gateway/Lambda resources left over from the Serverless migration have been removed from Terraform state, so `terraform plan` is now cycle-free. See [`docs/dynamodb-migration.md`](docs/dynamodb-migration.md) before applying the table replacement; it documents both the empty-dev-table path and the backfill path for non-empty environments.
+
 ### Messages and realtime
 
 Send:
@@ -208,8 +233,14 @@ Create the test table once if it does not exist:
 aws dynamodb create-table \
   --table-name serverless-test-items \
   --region ap-southeast-2 \
-  --attribute-definitions AttributeName=PK,AttributeType=S AttributeName=SK,AttributeType=S \
+  --attribute-definitions \
+    AttributeName=PK,AttributeType=S \
+    AttributeName=SK,AttributeType=S \
+    AttributeName=GSI1PK,AttributeType=S \
+    AttributeName=GSI1SK,AttributeType=S \
   --key-schema AttributeName=PK,KeyType=HASH AttributeName=SK,KeyType=RANGE \
+  --global-secondary-indexes \
+    'IndexName=GSI1,KeySchema=[{AttributeName=GSI1PK,KeyType=HASH},{AttributeName=GSI1SK,KeyType=RANGE}],Projection={ProjectionType=ALL}' \
   --billing-mode PAY_PER_REQUEST
 ```
 

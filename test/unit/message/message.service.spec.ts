@@ -84,10 +84,13 @@ describe("MessageService (unit, with mock repos + transaction)", () => {
 
     await transaction.commit();
     assert.equal((await messages.list()).length, before + 1);
-    assert.deepEqual(
-      await messages.findById("conv1", result.message.SK.replace("MESSAGE#", "")),
-      result.message
+    const stored = await messages.findById(
+      "conv1",
+      result.message.SK.replace("MESSAGE#", "")
     );
+    assert.ok(stored);
+    const { GSI1PK: _pk, GSI1SK: _sk, ...storedWithoutGsi } = stored as Record<string, unknown>;
+    assert.deepEqual(storedWithoutGsi, result.message);
   });
 
   it("rollback discards all pending writes", async () => {
@@ -112,8 +115,18 @@ describe("MessageService (unit, with mock repos + transaction)", () => {
     assert.match(message.SK, /^MESSAGE#[0-9a-f-]{36}$/);
     assert.ok(new Date(message.createdAt).toISOString() === message.createdAt);
 
-    const stored = await messages.findById("conv1", message.SK.replace("MESSAGE#", ""));
-    assert.deepEqual(stored, message);
+    const stored = await messages.findById(
+      "conv1",
+      message.SK.replace("MESSAGE#", "")
+    );
+    assert.ok(stored);
+    assert.equal((stored as Record<string, unknown>).GSI1PK, "MESSAGES#conv1");
+    assert.equal(
+      (stored as Record<string, unknown>).GSI1SK,
+      `${message.createdAt}#MESSAGE#${message.SK.replace("MESSAGE#", "")}`
+    );
+    const { GSI1PK: _pk, GSI1SK: _sk, ...storedWithoutGsi } = stored as Record<string, unknown>;
+    assert.deepEqual(storedWithoutGsi, message);
   });
 
   it("sendMessage updates lastMessage and unread counts on commit", async () => {

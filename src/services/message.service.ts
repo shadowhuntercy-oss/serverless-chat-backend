@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { MessageRepoPort } from "../repositories/message/message.repo.port";
+import { withMessageGsi1 } from "../db/table-design";
 import { ConversationRepoPort } from "../repositories/conversation/conversation.repo.port";
 import { Message } from "../models/message.model";
 import { WriteTransaction } from "../db/transaction";
@@ -54,7 +55,7 @@ export class MessageService {
       unreadMessage[participantId] = (unreadMessage[participantId] ?? 0) + 1;
     }
 
-    transaction.put(message);
+    transaction.put(withMessageGsi1(message));
     transaction.update(
       { PK: conversation.PK, SK: conversation.SK },
       { lastMessage: input.content, unreadMessage }

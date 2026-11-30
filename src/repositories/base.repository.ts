@@ -1,4 +1,5 @@
 import {
+  BatchGetCommand,
   DeleteCommand,
   DeleteCommandInput,
   DynamoDBDocumentClient,
@@ -6,8 +7,11 @@ import {
   GetCommandInput,
   PutCommand,
   PutCommandInput,
+  QueryCommand,
+  QueryCommandInput,
   ScanCommand,
   ScanCommandInput,
+  TransactWriteCommand,
   UpdateCommand,
   UpdateCommandInput,
 } from "@aws-sdk/lib-dynamodb";
@@ -45,6 +49,13 @@ export interface DeleteItemOptions {
 export interface QueryByPageOptions {
   limit?: number;
   exclusiveStartKey?: Record<string, unknown>;
+}
+
+/** A put inside an atomic batch, optionally guarded by a condition. */
+export interface AtomicPut<TItem extends Record<string, unknown>> {
+  item: TItem;
+  conditionExpression?: string;
+  expressionAttributeValues?: Record<string, unknown>;
 }
 
 /** Build a SET update expression from a plain object. Shared with transactions. */
@@ -126,6 +137,78 @@ export abstract class BaseRepository<
     );
 
     return (result.Item as TItem | undefined) ?? null;
+  }
+
+  /**
+   * Query all matching items, following LastEvaluatedKey. Prefer this over
+   * Scan for every read path that can be expressed with a key condition.
+   */
+  protected async queryAll(
+    options: Omit<QueryCommandInput, "TableName">,
+  ): Promise<TItem[]> {
+    const items: TItem[] = [];
+    let exclusiveStartKey = options.ExclusiveStartKey;
+
+    do {
+      const result = await this.client.send(
+        new QueryCommand({
+          TableName: this.getTableName(),
+          ...options,
+          ExclusiveStartKey: exclusiveStartKey,
+        }),
+      );
+      items.push(...((result.Items as TItem[] | undefined) ?? []));
+      exclusiveStartKey = result.LastEvaluatedKey;
+    } while (exclusiveStartKey);
+
+    return items;
+  }
+
+  /** BatchGet with DynamoDB's 100-key limit and duplicate-key protection. */
+  async getMany(keys: TKey[]): Promise<TItem[]> {
+    const uniqueKeys = Array.from(
+      new Map(keys.map((key) => [JSON.stringify(key), key])).values(),
+    );
+    const items: TItem[] = [];
+
+    for (let i = 0; i < uniqueKeys.length; i += 100) {
+      const result = await this.client.send(
+        new BatchGetCommand({
+          RequestItems: {
+            [this.getTableName()]: { Keys: uniqueKeys.slice(i, i + 100) },
+          },
+        }),
+      );
+      items.push(...((result.Responses?.[this.getTableName()] as TItem[] | undefined) ?? []));
+    }
+
+    return items;
+  }
+
+  /**
+   * Atomically write several items. Used to keep an entity and its index/lookup
+   * items consistent. Callers can guard individual items with a condition.
+   */
+  protected async putManyAtomic(entries: AtomicPut<TItem>[]): Promise<void> {
+    if (entries.length === 0) return;
+
+    const TransactItems = entries.map((entry) => ({
+      Put: {
+        TableName: this.getTableName(),
+        Item: entry.item,
+        ...(entry.conditionExpression
+          ? {
+              ConditionExpression: entry.conditionExpression,
+              ...(entry.expressionAttributeValues &&
+              Object.keys(entry.expressionAttributeValues).length > 0
+                ? { ExpressionAttributeValues: entry.expressionAttributeValues }
+                : {}),
+            }
+          : {}),
+      },
+    }));
+
+    await this.client.send(new TransactWriteCommand({ TransactItems }));
   }
 
   async create(item: TItem, options: PutItemOptions = {}): Promise<TItem> {

@@ -11,6 +11,16 @@ export class UserRepoMock
     return this.getByKey(key) as unknown as User | null;
   }
 
+  async createUnique(user: User): Promise<User> {
+    if (await this.findByEmail(user.email)) {
+      throw new Error("Email already registered");
+    }
+    if (await this.findByUsername(user.username)) {
+      throw new Error("Username already taken");
+    }
+    return this.create(user);
+  }
+
   async findByEmail(email: string): Promise<User | null> {
     return this.findBy({ email }) ?? null;
   }

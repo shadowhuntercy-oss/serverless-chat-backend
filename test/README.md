@@ -10,16 +10,24 @@
 
 ## Prerequisites for integration tests
 
-The integration tests need AWS credentials for the profile in `src/.env.test` (`default`) and an **existing** table named `serverless-test-items` in `ap-southeast-2` with `PK`/`SK` string keys (the repositories' key schema). Create it once with:
+The integration tests need AWS credentials for the profile in `src/.env.test` (`default`) and an **existing** table named `serverless-test-items` in `ap-southeast-2` with `PK`/`SK` string keys and the overloaded `GSI1` index. Create it once with:
 
 ```bash
 aws dynamodb create-table \
   --table-name serverless-test-items \
   --region ap-southeast-2 \
-  --attribute-definitions AttributeName=PK,AttributeType=S AttributeName=SK,AttributeType=S \
+  --attribute-definitions \
+    AttributeName=PK,AttributeType=S \
+    AttributeName=SK,AttributeType=S \
+    AttributeName=GSI1PK,AttributeType=S \
+    AttributeName=GSI1SK,AttributeType=S \
   --key-schema AttributeName=PK,KeyType=HASH AttributeName=SK,KeyType=RANGE \
+  --global-secondary-indexes \
+    'IndexName=GSI1,KeySchema=[{AttributeName=GSI1PK,KeyType=HASH},{AttributeName=GSI1SK,KeyType=RANGE}],Projection={ProjectionType=ALL}' \
   --billing-mode PAY_PER_REQUEST
 ```
+
+If the table already exists without the index, add it with `aws dynamodb update-table --global-secondary-index-updates`.
 
 The helper refuses to run if `DYNAMODB_TABLE` does not contain `test`, so the dev table can never be written to. Each test uses unique ids, and the records it creates are **kept** in the test table after the run. Set `CLEANUP_TEST_DB=1` when you do want the tracked items removed instead.
 

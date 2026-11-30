@@ -91,7 +91,20 @@ export class AuthService {
       createdAt: now,
     };
 
-    await this.userRepo.create(user);
+    try {
+      await this.userRepo.createUnique(user);
+    } catch (error) {
+      // The pre-checks above give friendly errors in the common case; this
+      // covers the race where another registration wins between check and put.
+      if (
+        error instanceof Error &&
+        (error.name === "ConditionalCheckFailedException" ||
+          error.name === "TransactionCanceledException")
+      ) {
+        throw new Error("Email already registered or username already taken");
+      }
+      throw error;
+    }
 
     const token = await signToken({
       username: input.username,
