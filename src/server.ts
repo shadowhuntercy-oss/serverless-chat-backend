@@ -1,6 +1,7 @@
 import "./env";
 
 import Fastify, { FastifyInstance } from "fastify";
+import fastifyCors from "@fastify/cors";
 import { createServer } from "http";
 import { healthRoutes } from "./api/health/health.route";
 import { conversationRoutes } from "./api/conversation/conversation.route";
@@ -21,6 +22,11 @@ class Server {
 
   constructor() {
     this.app = Fastify({ logger: true });
+    this.app.register(fastifyCors, {
+      origin: "*",
+      methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
+      allowedHeaders: ["Content-Type", "Authorization"],
+    });
     this.registerRoutes();
   }
 
