@@ -110,7 +110,7 @@ Routes registered by `src/server.ts`:
 | `GET` | `/users` | Public | List users with optional `?username=&limit=&offset=` |
 | `GET` | `/conversations` | Bearer | List conversations, optionally `?channelId=` |
 | `GET` | `/conversations/:id` | Bearer | Get one conversation |
-| `POST` | `/conversations` | Public | Create a conversation |
+| `POST` | `/conversations` | Bearer | Create a conversation; the creator is the authenticated user |
 | `GET` | `/users/:userId/conversations` | Bearer | List conversations for a user |
 | `GET` | `/conversations/:id/messages` | Bearer | List messages, newest first |
 | `POST` | `/conversations/:id/messages` | Bearer | Send a message |
@@ -146,6 +146,7 @@ Create:
 ```bash
 curl -X POST http://localhost:3000/conversations \
   -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <token>' \
   -d '{"channelId":"c1","participantIds":["u1","u2"]}'
 ```
 
@@ -212,6 +213,8 @@ The sender is always the `userID` claim in the Bearer token; a body `senderId` i
 4. After commit, a `TOPIC.PRIVATE_MESSAGE` event is published through `RealtimePort` to each non-sender participant's userId channel.
 
 The event payload contains `conversationId`, `messageId`, `senderId`, `content`, and `createdAt`. Realtime delivery is a post-commit side effect, so a Pusher outage does not roll back a stored message.
+
+When `POST /conversations` succeeds, a `TOPIC.PRIVATE_CONVERSATION` event is published to every other participant's userId channel with the created conversation response. The creator is excluded because the API response already adds it locally. Connected clients use the event to append the new conversation to their list immediately. Like message events, this is a post-create side effect and a realtime outage does not fail the request.
 
 ## Testing
 

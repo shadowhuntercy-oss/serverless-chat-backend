@@ -66,7 +66,8 @@ export function buildTestApp(): FastifyInstance {
   conversationRoutes(
     app,
     new ConversationService(conversationRepo, userRepo),
-    requireAuth(AuthStrategy.JWT)
+    requireAuth(AuthStrategy.JWT),
+    realtimeMock
   );
   messageRoutes(
     app,

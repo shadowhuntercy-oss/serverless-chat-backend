@@ -8,6 +8,8 @@
 
 `POST /conversations/:id/messages` uses a unit-of-work: `MessageController` calls `beginTransaction()`, `MessageService` enqueues the message put and conversation update, and the controller commits the DynamoDB transaction (or rolls back on error). A `TOPIC.PRIVATE_MESSAGE` event is then published through `RealtimePort` to each non-sender participant's userId channel; HTTP tests inject `RealtimeClientMock`, while `src/server.ts` uses the Pusher adapter when Pusher env vars are configured.
 
+`POST /conversations` publishes a `TOPIC.PRIVATE_CONVERSATION` event to every other participant's userId channel after the conversation is stored, so connected clients can append it to their conversation list immediately. The creator is excluded. The conversation HTTP tests assert these events through the same `RealtimeClientMock`.
+
 ## Prerequisites for integration tests
 
 The integration tests need AWS credentials for the profile in `src/.env.test` (`default`) and an **existing** table named `serverless-test-items` in `ap-southeast-2` with `PK`/`SK` string keys and the overloaded `GSI1` index. Create it once with:

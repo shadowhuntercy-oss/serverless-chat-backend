@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ConversationController } from "./conversation.controller";
 import { ConversationService } from "../../services/conversation.service";
+import { RealtimePort } from "../../clients/realtime/realtime.port";
 
 type PreHandler = (request: FastifyRequest, reply: FastifyReply) => void | Promise<void>;
 
@@ -14,9 +15,10 @@ const CreateBodySchema = z.object({
 export function conversationRoutes(
   app: FastifyInstance,
   service: ConversationService,
-  preHandler?: PreHandler
+  preHandler?: PreHandler,
+  realtime?: RealtimePort
 ): void {
-  const controller = new ConversationController(service);
+  const controller = new ConversationController(service, realtime);
   const opts = preHandler ? { preHandler } : {};
 
   // List all conversations (optionally filtered by channel)
@@ -33,10 +35,10 @@ export function conversationRoutes(
     controller.getConversation.bind(controller)
   );
 
-  // Create a new conversation (public - no auth required for now)
+  // Create a new conversation
   app.post(
     "/conversations",
-    {},
+    opts,
     controller.createConversation.bind(controller)
   );
 

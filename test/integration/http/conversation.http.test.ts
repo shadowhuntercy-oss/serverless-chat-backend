@@ -1,12 +1,18 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import type { FastifyInstance } from "fastify";
-import { buildTestApp, runId, TestDbCleanup } from "../helpers/http-app";
+import {
+  buildTestApp,
+  realtimeMock,
+  runId,
+  TestDbCleanup,
+} from "../helpers/http-app";
 import { createRequest, type TestRequest } from "../helpers/request";
 import { signToken } from "../../../src/services/auth.service";
 import { UserRepository } from "../../../src/repositories/user/user.repository";
 import { ConversationRepository } from "../../../src/repositories/conversation/conversation.repository";
 import { makeConversation, makeUser } from "../../helpers/fixtures";
+import { TOPIC } from "../../../src/clients/realtime/topics";
 
 describe("HTTP /conversations (real repositories + test DynamoDB)", () => {
   let app: FastifyInstance;
@@ -41,12 +47,16 @@ describe("HTTP /conversations (real repositories + test DynamoDB)", () => {
   }
 
   it("POST /conversations creates a conversation for existing participants", async () => {
+    realtimeMock.clear();
     const participantIds = await seedUsers(2);
     const channelId = runId("channel");
-    const response = await request.post("/conversations").send({
-      channelId,
-      participantIds,
-    });
+    const response = await request
+      .post("/conversations")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        channelId,
+        participantIds,
+      });
 
     assert.equal(response.statusCode, 201);
     assert.equal(response.body.channelId, channelId);
@@ -66,14 +76,66 @@ describe("HTTP /conversations (real repositories + test DynamoDB)", () => {
     const stored = await conversations.findById(id);
     assert.ok(stored);
     cleanup.track(stored);
+
+    assert.equal(realtimeMock.events.length, participantIds.length);
+    for (const participantId of participantIds) {
+      const event = realtimeMock.events.find(
+        (candidate) => candidate.channel === participantId
+      );
+      assert.ok(event, `expected an event for ${participantId}`);
+      assert.equal(event.event, TOPIC.PRIVATE_CONVERSATION);
+      assert.deepEqual(event.payload, response.body);
+    }
+  });
+
+  it("publishes only to the other conversation participants", async () => {
+    realtimeMock.clear();
+    const creatorId = runId("creator");
+    const recipientId = runId("recipient");
+    const unrelatedId = runId("unrelated");
+    const seededUsers = [
+      makeUser(creatorId),
+      makeUser(recipientId),
+      makeUser(unrelatedId),
+    ];
+    for (const item of seededUsers) {
+      await users.create(item);
+    }
+    cleanup.track(...seededUsers);
+
+    const creatorToken = await signToken({
+      username: `user-${creatorId}`,
+      userID: creatorId,
+      channelID: "",
+    });
+    const response = await request
+      .post("/conversations")
+      .set("Authorization", `Bearer ${creatorToken}`)
+      .send({
+        channelId: runId("channel"),
+        participantIds: [creatorId, recipientId],
+      });
+
+    assert.equal(response.statusCode, 201);
+    assert.equal(realtimeMock.events.length, 1);
+    assert.equal(realtimeMock.events[0].channel, recipientId);
+    assert.equal(realtimeMock.events[0].event, TOPIC.PRIVATE_CONVERSATION);
+    assert.deepEqual(realtimeMock.events[0].payload, response.body);
+    assert.equal(
+      realtimeMock.events.some((event) => event.channel === unrelatedId),
+      false
+    );
   });
 
   it("POST /conversations reports unknown participants", async () => {
     const missingId = runId("ghost");
-    const response = await request.post("/conversations").send({
-      channelId: runId("channel"),
-      participantIds: [missingId],
-    });
+    const response = await request
+      .post("/conversations")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        channelId: runId("channel"),
+        participantIds: [missingId],
+      });
 
     assert.ok(response.statusCode >= 400);
     assert.ok(JSON.stringify(response.body).includes(missingId));
@@ -155,5 +217,11 @@ describe("HTTP /conversations (real repositories + test DynamoDB)", () => {
       .get("/conversations")
       .set("Authorization", "Bearer invalid-token");
     assert.equal(invalidToken.statusCode, 401);
+
+    const createWithoutToken = await request.post("/conversations").send({
+      channelId: runId("channel"),
+      participantIds: [runId("participant")],
+    });
+    assert.equal(createWithoutToken.statusCode, 401);
   });
 });

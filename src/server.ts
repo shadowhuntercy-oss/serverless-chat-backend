@@ -45,7 +45,7 @@ class Server {
     const authMiddleware = requireAuth(AuthStrategy.JWT);
     const realtime = createPusherRealtimeClient();
 
-    conversationRoutes(app, conversationService, authMiddleware);
+    conversationRoutes(app, conversationService, authMiddleware, realtime);
     messageRoutes(app, messageService, authMiddleware, realtime);
   }
 
