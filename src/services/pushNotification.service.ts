@@ -1,4 +1,3 @@
-import webpush from "web-push";
 import type { PushSubscriptionRepoPort } from "../repositories/pushSubscription/pushSubscription.repo.port";
 
 export type PushPayload = {
@@ -9,32 +8,46 @@ export type PushPayload = {
   senderId?: string;
 };
 
+type WebPushModule = typeof import("web-push");
+
 export class PushNotificationService {
   private readonly configured: boolean;
+  private readonly vapidSubject: string;
+  private readonly vapidPublicKey?: string;
+  private readonly vapidPrivateKey?: string;
+  private webPushPromise?: Promise<WebPushModule>;
 
   constructor(
     private readonly repo: PushSubscriptionRepoPort,
     options?: { publicKey?: string; privateKey?: string; subject?: string }
   ) {
-    const publicKey = options?.publicKey ?? process.env.VAPID_PUBLIC_KEY;
-    const privateKey = options?.privateKey ?? process.env.VAPID_PRIVATE_KEY;
-    const subject = options?.subject ?? process.env.VAPID_SUBJECT ?? "mailto:admin@example.com";
-
-    if (publicKey && privateKey) {
-      webpush.setVapidDetails(subject, publicKey, privateKey);
-      this.configured = true;
-    } else {
-      this.configured = false;
-    }
+    this.vapidPublicKey = options?.publicKey ?? process.env.VAPID_PUBLIC_KEY;
+    this.vapidPrivateKey = options?.privateKey ?? process.env.VAPID_PRIVATE_KEY;
+    this.vapidSubject = options?.subject ?? process.env.VAPID_SUBJECT ?? "mailto:admin@example.com";
+    this.configured = Boolean(this.vapidPublicKey && this.vapidPrivateKey);
   }
 
   isConfigured(): boolean {
     return this.configured;
   }
 
+  private async getWebPush(): Promise<WebPushModule> {
+    if (!this.webPushPromise) {
+      this.webPushPromise = import("web-push").then((mod) => {
+        const webpush = (mod as any).default ?? mod;
+        if (this.vapidPublicKey && this.vapidPrivateKey) {
+          webpush.setVapidDetails(this.vapidSubject, this.vapidPublicKey, this.vapidPrivateKey);
+        }
+        return webpush as WebPushModule;
+      });
+    }
+    return this.webPushPromise;
+  }
+
   async sendToUser(userId: string, payload: PushPayload): Promise<void> {
     if (!this.configured) return;
 
+    const webpush = await this.getWebPush();
     const subs = await this.repo.listByUserId(userId);
     await Promise.all(
       subs.map(async (sub) => {
