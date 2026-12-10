@@ -4,6 +4,7 @@ import { beginTransaction } from "../../db/transaction";
 import { RealtimePort } from "../../clients/realtime/realtime.port";
 import { TOPIC } from "../../clients/realtime/topics";
 import {
+  MarkReadRequestSchema,
   MessageParams,
   MessageParamsSchema,
   SendMessageRequest,
@@ -24,6 +25,26 @@ export class MessageController {
     const params = MessageParamsSchema.parse(request.params) as MessageParams;
     const messages = await this.service.listMessages(params.id);
     return reply.send(messages);
+  }
+
+  /** POST /conversations/:id/read */
+  async markRead(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<unknown> {
+    const params = MessageParamsSchema.parse(request.params) as MessageParams;
+    const body = MarkReadRequestSchema.parse(request.body ?? {});
+    const userId = request.user?.userID;
+    if (!userId) {
+      return reply.code(401).send({ message: "Missing token" });
+    }
+
+    const result = await this.service.markRead(
+      params.id,
+      userId,
+      body.lastReadAt
+    );
+    return reply.send({ conversationId: params.id, unread: result.unread });
   }
 
   /** POST /conversations/:id/messages */

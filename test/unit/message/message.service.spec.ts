@@ -213,6 +213,114 @@ describe("MessageService (unit, with mock repos + transaction)", () => {
     assert.ok(listed.some((m) => m.SK === sent.SK && m.content === "brand new"));
   });
 
+  it("markRead counts only messages newer than the client's read position", async () => {
+    const result = await service.markRead(
+      "conv1",
+      "user-1",
+      "2026-01-01T12:00:00.000Z"
+    );
+
+    // m2 is newer and authored by user-2; m1 is older and authored by user-1.
+    assert.equal(result.unread, 1);
+    assert.deepEqual(await conversations.getUnreadCounts("conv1"), {
+      "user-1": 1,
+    });
+
+    const fullyRead = await service.markRead(
+      "conv1",
+      "user-1",
+      "2026-01-02T12:00:00.000Z"
+    );
+    assert.equal(fullyRead.unread, 0);
+    assert.deepEqual(await conversations.getUnreadCounts("conv1"), {
+      "user-1": 0,
+    });
+  });
+
+  it("markRead is monotonic when requests finish out of order", async () => {
+    // A newer read position is stored first.
+    const newest = await service.markRead(
+      "conv1",
+      "user-1",
+      "2026-01-02T12:00:00.000Z"
+    );
+    assert.equal(newest.unread, 0);
+
+    // An older request that was already in flight must not move the watermark
+    // back and resurrect m2 as unread.
+    const stale = await service.markRead(
+      "conv1",
+      "user-1",
+      "2026-01-01T12:00:00.000Z"
+    );
+    assert.equal(stale.unread, 0);
+    assert.deepEqual(await conversations.getUnreadCounts("conv1"), {
+      "user-1": 0,
+    });
+  });
+
+  it("markRead retries with a fresh snapshot so a concurrent message stays unread", async () => {
+    const originalMarkRead = conversations.markRead.bind(conversations);
+    let conflicted = false;
+
+    conversations.markRead = async (
+      conversationId,
+      userId,
+      unread,
+      readAt,
+      expectedLastMessageId
+    ) => {
+      if (!conflicted) {
+        conflicted = true;
+        // Simulate another request committing a message between this request's
+        // read snapshot and its counter write.
+        await messages.create(
+          makeMessage("conv1", "concurrent", {
+            senderId: "user-2",
+            content: "arrived during mark read",
+            createdAt: "2026-01-03T00:00:00.000Z",
+          })
+        );
+        await conversations.update(
+          { PK: "CONVERSATION#conv1", SK: "CONVERSATION#conv1" },
+          {
+            lastMessageId: "MESSAGE#concurrent",
+            updatedAt: "2026-01-03T00:00:00.000Z",
+          }
+        );
+        return { status: "conflict", unread };
+      }
+      return originalMarkRead(
+        conversationId,
+        userId,
+        unread,
+        readAt,
+        expectedLastMessageId
+      );
+    };
+
+    const result = await service.markRead(
+      "conv1",
+      "user-1",
+      "2026-01-02T12:00:00.000Z"
+    );
+
+    assert.equal(conflicted, true);
+    assert.equal(result.unread, 1);
+    assert.deepEqual(await conversations.getUnreadCounts("conv1"), {
+      "user-1": 1,
+    });
+  });
+
+  it("markRead rejects a user who is not a participant", async () => {
+    await assert.rejects(
+      service.markRead("conv1", "outsider"),
+      (error: Error & { statusCode?: number }) =>
+        error.message.includes("not a participant") &&
+        error.statusCode === 403
+    );
+  });
+
   it("sendMessage rejects an unknown conversation without enqueuing writes", async () => {
     const before = (await messages.list()).length;
     await assert.rejects(

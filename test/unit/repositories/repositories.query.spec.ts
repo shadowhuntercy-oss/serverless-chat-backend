@@ -20,6 +20,7 @@ class FakeClient {
   queryItems: Record<string, unknown>[] = [];
   batchItems: Record<string, unknown>[] = [];
   items = new Map<string, Record<string, unknown>>();
+  transactionError?: Error;
 
   async send(command: unknown): Promise<Record<string, unknown>> {
     this.commands.push(command);
@@ -39,6 +40,7 @@ class FakeClient {
       return { Item: this.items.get(`${key.PK}|${key.SK}`) };
     }
     if (command instanceof TransactWriteCommand) {
+      if (this.transactionError) throw this.transactionError;
       return {};
     }
     throw new Error(`Unexpected command: ${String(command)}`);
@@ -233,5 +235,125 @@ describe("repositories use indexed reads (no table scans)", () => {
     assert.deepEqual(client.queries()[0].input.KeyConditionExpression,
       "#pk = :pk AND begins_with(#sk, :sk)",
     );
+  });
+
+  it("marks unread atomically with version and read-watermark conditions", async () => {
+    const client = new FakeClient();
+    const repo = new ConversationRepository(options(client));
+
+    const marked = await repo.markRead(
+      "conv1",
+      "u1",
+      2,
+      "2026-01-03T03:04:05.000Z",
+      "MESSAGE#m2",
+    );
+
+    assert.deepEqual(marked, { status: "applied", unread: 2 });
+    const items = client.transaction().input.TransactItems ?? [];
+    assert.equal(items.length, 2);
+    assert.deepEqual(items[0].ConditionCheck?.Key, {
+      PK: "CONVERSATION#conv1",
+      SK: "CONVERSATION#conv1",
+    });
+    assert.equal(
+      items[0].ConditionCheck?.ConditionExpression,
+      "attribute_exists(#pk) AND #lastMessageId = :lastMessageId",
+    );
+    assert.deepEqual(items[0].ConditionCheck?.ExpressionAttributeValues, {
+      ":lastMessageId": "MESSAGE#m2",
+    });
+    assert.deepEqual(items[1].Update?.Key, {
+      PK: "CONVERSATION#conv1",
+      SK: "UNREAD#u1",
+    });
+    assert.equal(
+      items[1].Update?.UpdateExpression,
+      "SET #count = :unread, #lastReadAt = :readAt",
+    );
+    assert.equal(
+      items[1].Update?.ConditionExpression,
+      "attribute_not_exists(#lastReadAt) OR #lastReadAt <= :readAt",
+    );
+    assert.deepEqual(items[1].Update?.ExpressionAttributeValues, {
+      ":unread": 2,
+      ":readAt": "2026-01-03T03:04:05.000Z",
+    });
+  });
+
+  it("marks legacy conversations that have no lastMessageId version", async () => {
+    const client = new FakeClient();
+    const repo = new ConversationRepository(options(client));
+
+    const result = await repo.markRead(
+      "conv1",
+      "u1",
+      0,
+      "2026-01-03T03:04:05.000Z",
+    );
+
+    assert.deepEqual(result, { status: "applied", unread: 0 });
+    const items = client.transaction().input.TransactItems ?? [];
+    assert.equal(
+      items[0].ConditionCheck?.ConditionExpression,
+      "attribute_exists(#pk) AND attribute_not_exists(#lastMessageId)",
+    );
+    assert.equal(
+      items[0].ConditionCheck?.ExpressionAttributeValues,
+      undefined,
+    );
+  });
+
+  it("returns stale instead of rewinding when a newer watermark already won", async () => {
+    const client = new FakeClient();
+    client.transactionError = Object.assign(new Error("cancelled"), {
+      name: "TransactionCanceledException",
+    });
+    client.items.set("CONVERSATION#conv1|UNREAD#u1", {
+      PK: "CONVERSATION#conv1",
+      SK: "UNREAD#u1",
+      count: 0,
+      lastReadAt: "2026-01-02T00:00:00.000Z",
+    });
+    const repo = new ConversationRepository(options(client));
+
+    const result = await repo.markRead(
+      "conv1",
+      "u1",
+      3,
+      "2026-01-01T00:00:00.000Z",
+    );
+
+    assert.deepEqual(result, { status: "stale", unread: 0 });
+  });
+
+  it("counts unread messages after the read position with a consistent Query", async () => {
+    const client = new FakeClient();
+    client.queryItems = [
+      makeMessage("conv1", "m2", {
+        senderId: "u2",
+        createdAt: "2026-01-02T00:00:00.000Z",
+      }) as unknown as Record<string, unknown>,
+    ];
+    const repo = new MessageRepository(options(client));
+
+    const count = await repo.countUnreadAfter(
+      "conv1",
+      "u1",
+      "2026-01-01T00:00:00.000Z",
+    );
+
+    assert.equal(count, 1);
+    assert.equal(client.countOf(ScanCommand), 0);
+    const query = client.queries()[0];
+    assert.equal(
+      query.input.KeyConditionExpression,
+      "#pk = :pk AND begins_with(#sk, :sk)",
+    );
+    assert.equal(query.input.ConsistentRead, true);
+    assert.deepEqual(query.input.ExpressionAttributeValues, {
+      ":pk": "CONVERSATION#conv1",
+      ":sk": "MESSAGE#",
+    });
   });
 });

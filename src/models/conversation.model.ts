@@ -6,6 +6,8 @@ export const ConversationSchema = BaseSchema.extend({
     participants: z.array(z.string().min(1).max(100)).min(1),
     participantNames: z.array(z.string().min(1)).default([]),
     lastMessage: z.string().default(""),
+    /** Message ID of the newest send; unique optimistic version for mark-read. */
+    lastMessageId: z.string().optional(),
     unreadMessage: z.record(z.string(), z.number().int().nonnegative()).default({}),
 })
 

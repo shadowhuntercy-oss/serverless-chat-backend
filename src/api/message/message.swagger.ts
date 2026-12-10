@@ -1,4 +1,5 @@
 import {
+  MarkReadRequestJsonSchema,
   MessageParamsJsonSchema,
   SendMessageRequestJsonSchema,
 } from "./message.dto";
@@ -36,6 +37,24 @@ export const messageDoc = {
             content: { type: "string" },
             createdAt: { type: "string", format: "date-time" },
             sender: { type: "string" },
+          },
+        },
+      },
+    },
+  },
+  "/conversations/:id/read": {
+    post: {
+      tags: ["Message"],
+      summary: "Mark the authenticated user's messages as read",
+      params: MessageParamsJsonSchema,
+      body: MarkReadRequestJsonSchema,
+      response: {
+        200: {
+          description: "Unread count after the read position was applied",
+          type: "object",
+          properties: {
+            conversationId: { type: "string" },
+            unread: { type: "integer", minimum: 0 },
           },
         },
       },

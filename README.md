@@ -114,6 +114,7 @@ Routes registered by `src/server.ts`:
 | `GET` | `/users/:userId/conversations` | Bearer | List conversations for a user |
 | `GET` | `/conversations/:id/messages` | Bearer | List messages, newest first |
 | `POST` | `/conversations/:id/messages` | Bearer | Send a message |
+| `POST` | `/conversations/:id/read` | Bearer | Reset the authenticated user's unread counter |
 
 All route modules are registered in `src/server.ts`. The HTTP integration test app in `test/integration/helpers/http-app.ts` registers the same routes with mock realtime publishing.
 
@@ -208,11 +209,26 @@ The sender is always the `userID` claim in the Bearer token; a body `senderId` i
 `POST /conversations/:id/messages` uses a controller-managed unit of work:
 
 1. `MessageController` reads the sender from `request.user` and calls `beginTransaction()`.
-2. `MessageService` validates the conversation and enqueues: put the message, update the conversation's `lastMessage`, and `ADD` one to each non-sender's unread counter item.
+2. `MessageService` validates the conversation and enqueues: put the message, update the conversation's `lastMessage`/`lastMessageId`/`updatedAt`, and `ADD` one to each non-sender's unread counter item.
 3. The controller calls `commit()`; all writes succeed or fail together via DynamoDB `TransactWriteCommand`.
 4. After commit, a `TOPIC.PRIVATE_MESSAGE` event is published through `RealtimePort` to each non-sender participant's userId channel.
 
 The event payload contains `conversationId`, `messageId`, `senderId`, `content`, and `createdAt`. Realtime delivery is a post-commit side effect, so a Pusher outage does not roll back a stored message.
+
+Mark read:
+
+```bash
+curl -X POST http://localhost:3000/conversations/<conversationId>/read \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <token>' \
+  -d '{"lastReadAt":"2026-01-02T03:04:05.000Z"}'
+```
+
+`lastReadAt` is the timestamp of the newest message the client has rendered; omit it to treat everything up to the request time as read. The authenticated user must be a participant, and the response is `{ "conversationId": "...", "unread": 0 }`.
+
+The unread counter is not blindly zeroed. `ConversationRepository.markRead` writes the remaining count in a transaction that also condition-checks the conversation's `lastMessageId` snapshot. The ID is unique per send, so two messages in the same millisecond still invalidate the snapshot. If a send commits between the client's read position and this write, the condition fails, `MessageService` reloads the conversation/messages, and only messages after `lastReadAt` stay unread. This prevents a concurrent send from being lost during the reset.
+
+Each counter also stores a `lastReadAt` watermark. The counter update is conditional on the stored watermark being older than the incoming `lastReadAt`, so two mark-read requests that finish out of order are monotonic: an in-flight older request returns the already-current count instead of moving the read position backwards and resurrecting messages the user has seen.
 
 When `POST /conversations` succeeds, a `TOPIC.PRIVATE_CONVERSATION` event is published to every other participant's userId channel with the created conversation response. The creator is excluded because the API response already adds it locally. Connected clients use the event to append the new conversation to their list immediately. Like message events, this is a post-create side effect and a realtime outage does not fail the request.
 

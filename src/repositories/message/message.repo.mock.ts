@@ -24,4 +24,17 @@ export class MessageRepoMock
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
   }
+
+  async countUnreadAfter(
+    conversationId: string,
+    userId: string,
+    after: string
+  ): Promise<number> {
+    return (await this.findByConversationId(conversationId)).filter(
+      (message) =>
+        !message.isDeleted &&
+        message.senderId !== userId &&
+        message.createdAt > after
+    ).length;
+  }
 }

@@ -55,6 +55,8 @@ export const UnreadCounter = {
     SK: `UNREAD#${userId}`,
   }),
   attribute: "count",
+  /** Highest message timestamp the user has marked as read. */
+  lastReadAtAttribute: "lastReadAt",
 } as const;
 
 /** Add time-sorted GSI keys to a message without changing its GetItem key. */

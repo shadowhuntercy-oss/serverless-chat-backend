@@ -114,6 +114,80 @@ describe("HTTP /conversations/:id/messages (real repositories + test DynamoDB)",
     );
   });
 
+  it("POST /conversations/:id/read resets only the authenticated user's unread counter", async () => {
+    const id = runId("conv");
+    const conversation = makeConversation(id, {
+      participants: ["tester", "user-1"],
+      participantNames: ["tester", "user-1"],
+      unreadMessage: { tester: 0, "user-1": 0 },
+    });
+    await conversations.create(conversation);
+    cleanup.track(conversation);
+
+    const senderToken = await signToken({
+      username: "user-1",
+      userID: "user-1",
+      channelID: "",
+    });
+    const sent = await request
+      .post(`/conversations/${id}/messages`)
+      .set("Authorization", `Bearer ${senderToken}`)
+      .send({ content: "for tester" });
+
+    assert.equal(sent.statusCode, 201);
+    cleanup.track({ PK: `CONVERSATION#${id}`, SK: sent.body.SK });
+
+    const before = await request
+      .get(`/conversations/${id}`)
+      .set("Authorization", `Bearer ${token}`);
+    assert.deepEqual(before.body.unreadMessage, {
+      tester: 1,
+      "user-1": 0,
+    });
+
+    // Reading before the message keeps it unread.
+    const stillUnread = await request
+      .post(`/conversations/${id}/read`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ lastReadAt: "2026-01-01T00:00:00.000Z" });
+    assert.equal(stillUnread.statusCode, 200);
+    assert.equal(stillUnread.body.unread, 1);
+
+    // Reading through the message clears it atomically.
+    const read = await request
+      .post(`/conversations/${id}/read`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ lastReadAt: sent.body.createdAt });
+    assert.equal(read.statusCode, 200);
+    assert.equal(read.body.unread, 0);
+
+    const after = await request
+      .get(`/conversations/${id}`)
+      .set("Authorization", `Bearer ${token}`);
+    assert.deepEqual(after.body.unreadMessage, {
+      tester: 0,
+      "user-1": 0,
+    });
+  });
+
+  it("POST /conversations/:id/read rejects users outside the conversation", async () => {
+    const id = runId("conv");
+    const conversation = makeConversation(id, {
+      participants: ["user-1"],
+      participantNames: ["user-1"],
+      unreadMessage: { "user-1": 0 },
+    });
+    await conversations.create(conversation);
+    cleanup.track(conversation);
+
+    const response = await request
+      .post(`/conversations/${id}/read`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({});
+
+    assert.equal(response.statusCode, 403);
+  });
+
   it("GET /conversations/:id/messages returns stored messages", async () => {
     const conversationId = await seedConversation();
     const sent = await messages.create({

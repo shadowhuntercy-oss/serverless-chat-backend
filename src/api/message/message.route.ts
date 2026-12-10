@@ -27,4 +27,11 @@ export function messageRoutes(
     opts,
     controller.sendMessage.bind(controller)
   );
+
+  // Mark the authenticated user's messages in a conversation as read
+  app.post(
+    "/conversations/:id/read",
+    opts,
+    controller.markRead.bind(controller)
+  );
 }

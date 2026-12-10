@@ -16,6 +16,23 @@ export const SendMessageRequestSchema = z.object({
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
 
+/**
+ * Request body for POST /conversations/:id/read.
+ * `lastReadAt` is the timestamp of the newest message the client has rendered.
+ * Omitting it treats everything up to the time the request is handled as read.
+ */
+export const MarkReadRequestSchema = z.object({
+  lastReadAt: z.string().datetime().optional(),
+});
+export type MarkReadRequest = z.infer<typeof MarkReadRequestSchema>;
+
+/** Response body for POST /conversations/:id/read. */
+export const MarkReadResponseSchema = z.object({
+  conversationId: z.string(),
+  unread: z.number().int().nonnegative(),
+});
+export type MarkReadResponse = z.infer<typeof MarkReadResponseSchema>;
+
 /** Response body for message endpoints */
 export const MessageResponseSchema = z.object({
   PK: z.string(),
@@ -34,5 +51,9 @@ export const MessageParamsJsonSchema: Record<string, unknown> = z.toJSONSchema(
 );
 export const SendMessageRequestJsonSchema: Record<string, unknown> = z.toJSONSchema(
   SendMessageRequestSchema,
+  { target: "draft-7" },
+);
+export const MarkReadRequestJsonSchema: Record<string, unknown> = z.toJSONSchema(
+  MarkReadRequestSchema,
   { target: "draft-7" },
 );

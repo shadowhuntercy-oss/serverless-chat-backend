@@ -64,4 +64,30 @@ export class MessageRepository extends BaseRepository<
 
     return items.filter((message) => !message.isDeleted);
   }
+
+  async countUnreadAfter(
+    conversationId: string,
+    userId: string,
+    after: string
+  ): Promise<number> {
+    // Read the conversation partition directly with ConsistentRead. A GSI
+    // query would be eventually consistent, so a message committed moments
+    // before mark-read could be missing from the count and then get cleared.
+    const items = await this.queryAll({
+      KeyConditionExpression: "#pk = :pk AND begins_with(#sk, :sk)",
+      ExpressionAttributeNames: { "#pk": "PK", "#sk": "SK" },
+      ExpressionAttributeValues: {
+        ":pk": MessageRepository.conversationPk(conversationId),
+        ":sk": "MESSAGE#",
+      },
+      ConsistentRead: true,
+    });
+
+    return items.filter(
+      (message) =>
+        !message.isDeleted &&
+        message.senderId !== userId &&
+        message.createdAt > after
+    ).length;
+  }
 }

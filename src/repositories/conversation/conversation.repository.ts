@@ -1,8 +1,8 @@
+import { TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import {
   BaseRepository,
   type BaseRepositoryOptions,
 } from "../base.repository";
-import { getDynamoDBDocumentClient } from "../../db/dynamodb.client";
 import {
   GSI1,
   Gsi1Pk,
@@ -14,6 +14,7 @@ import { Conversation } from "../../models/conversation.model";
 import {
   ConversationRepoPort,
   ConversationKey,
+  MarkReadResult,
 } from "./conversation.repo.port";
 
 type LinkItem = { conversationId: string };
@@ -95,7 +96,11 @@ export class ConversationRepository extends BaseRepository<
   }
 
   async findById(id: string): Promise<Conversation | null> {
-    return this.getByKey(ConversationRepository.key(id));
+    // Mark-read uses updatedAt as an optimistic version, so a stale read here
+    // would make the transaction condition fail unnecessarily.
+    return this.getByKey(ConversationRepository.key(id), {
+      ConsistentRead: true,
+    });
   }
 
   private async findByGsi1Pk(pk: string): Promise<Conversation[]> {
@@ -148,5 +153,110 @@ export class ConversationRepository extends BaseRepository<
         counter.count,
       ]),
     );
+  }
+
+  /**
+   * Move one user's read watermark forward and replace their unread count in a
+   * single transaction.
+   *
+   * The conversation ConditionCheck requires the same `lastMessageId` the
+   * caller read before counting, so a send committed in between cancels this
+   * write and the service retries. The ID is unique per send, so this remains
+   * correct even when two messages share a millisecond timestamp. The counter
+   * Update is additionally conditional on the stored watermark being older
+   * than `readAt`, which makes the operation monotonic even when two mark-read
+   * requests finish out of order: the later-positioned request can never be
+   * undone by an in-flight older one.
+   */
+  async markRead(
+    conversationId: string,
+    userId: string,
+    unread: number,
+    readAt: string,
+    expectedLastMessageId?: string
+  ): Promise<MarkReadResult> {
+    const hasLastMessageId = expectedLastMessageId !== undefined;
+
+    try {
+      await this.client.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              ConditionCheck: {
+                TableName: this.getTableName(),
+                Key: ConversationRepository.key(conversationId),
+                ConditionExpression: hasLastMessageId
+                  ? "attribute_exists(#pk) AND #lastMessageId = :lastMessageId"
+                  : "attribute_exists(#pk) AND attribute_not_exists(#lastMessageId)",
+                ExpressionAttributeNames: {
+                  "#pk": "PK",
+                  "#lastMessageId": "lastMessageId",
+                },
+                ...(hasLastMessageId
+                  ? {
+                      ExpressionAttributeValues: {
+                        ":lastMessageId": expectedLastMessageId,
+                      },
+                    }
+                  : {}),
+              },
+            },
+            {
+              Update: {
+                TableName: this.getTableName(),
+                Key: UnreadCounter.key(conversationId, userId),
+                UpdateExpression: "SET #count = :unread, #lastReadAt = :readAt",
+                ConditionExpression:
+                  "attribute_not_exists(#lastReadAt) OR #lastReadAt <= :readAt",
+                ExpressionAttributeNames: {
+                  "#count": UnreadCounter.attribute,
+                  "#lastReadAt": UnreadCounter.lastReadAtAttribute,
+                },
+                ExpressionAttributeValues: {
+                  ":unread": unread,
+                  ":readAt": readAt,
+                },
+              },
+            },
+          ],
+        })
+      );
+      return { status: "applied", unread };
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        error.name !== "TransactionCanceledException"
+      ) {
+        throw error;
+      }
+
+      // Either the conversation moved (a concurrent send) or another request
+      // already advanced the watermark. Re-read the counter to tell them apart.
+      const current = await this.getUnreadState(conversationId, userId);
+      if (current?.lastReadAt && current.lastReadAt >= readAt) {
+        return { status: "stale", unread: current.count };
+      }
+      return { status: "conflict", unread: current?.count ?? unread };
+    }
+  }
+
+  /** Consistent read of one user's counter and read watermark. */
+  private async getUnreadState(
+    conversationId: string,
+    userId: string
+  ): Promise<{ count: number; lastReadAt?: string } | null> {
+    const item = await this.getByKey(
+      UnreadCounter.key(conversationId, userId) as ConversationKey,
+      { ConsistentRead: true }
+    );
+    if (!item) return null;
+
+    const counter = item as unknown as Record<string, unknown>;
+    return {
+      count: (counter[UnreadCounter.attribute] as number | undefined) ?? 0,
+      lastReadAt: counter[UnreadCounter.lastReadAtAttribute] as
+        | string
+        | undefined,
+    };
   }
 }

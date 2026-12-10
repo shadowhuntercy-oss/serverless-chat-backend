@@ -1,5 +1,9 @@
 import { BaseRepoMock } from "../base.repo.mock";
-import { ConversationRepoPort, ConversationKey } from "./conversation.repo.port";
+import {
+  ConversationRepoPort,
+  ConversationKey,
+  MarkReadResult,
+} from "./conversation.repo.port";
 import { Conversation } from "../../models/conversation.model";
 
 export class ConversationRepoMock
@@ -7,6 +11,7 @@ export class ConversationRepoMock
   implements ConversationRepoPort
 {
   private readonly unread = new Map<string, Map<string, number>>();
+  private readonly readAt = new Map<string, Map<string, string>>();
 
   /** Test helper: simulate an in-transaction DynamoDB `ADD` on a counter item. */
   async incrementUnread(
@@ -34,6 +39,43 @@ export class ConversationRepoMock
 
   async getUnreadCounts(conversationId: string): Promise<Record<string, number>> {
     return Object.fromEntries(await this.countersFor(conversationId));
+  }
+
+  async markRead(
+    conversationId: string,
+    userId: string,
+    unread: number,
+    readAt: string,
+    expectedLastMessageId?: string
+  ): Promise<MarkReadResult> {
+    const conversation = await this.findById(conversationId);
+    if (!conversation) return { status: "conflict", unread };
+
+    const counters = await this.countersFor(conversationId);
+    if (conversation.lastMessageId !== expectedLastMessageId) {
+      return { status: "conflict", unread: counters.get(userId) ?? unread };
+    }
+
+    const watermarks = await this.readAtFor(conversationId);
+    const previous = watermarks.get(userId);
+    if (previous !== undefined && previous >= readAt) {
+      return { status: "stale", unread: counters.get(userId) ?? 0 };
+    }
+
+    counters.set(userId, unread);
+    watermarks.set(userId, readAt);
+    return { status: "applied", unread };
+  }
+
+  private async readAtFor(
+    conversationId: string
+  ): Promise<Map<string, string>> {
+    let watermarks = this.readAt.get(conversationId);
+    if (!watermarks) {
+      watermarks = new Map();
+      this.readAt.set(conversationId, watermarks);
+    }
+    return watermarks;
   }
 
   async findById(id: string): Promise<Conversation | null> {

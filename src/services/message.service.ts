@@ -5,6 +5,10 @@ import { ConversationRepoPort } from "../repositories/conversation/conversation.
 import { Message } from "../models/message.model";
 import { WriteTransaction } from "../db/transaction";
 
+function errorWithStatus(message: string, statusCode: number): Error {
+  return Object.assign(new Error(message), { statusCode });
+}
+
 export class MessageService {
   constructor(
     private readonly messageRepo: MessageRepoPort,
@@ -56,7 +60,13 @@ export class MessageService {
     transaction.put(withMessageGsi1(message));
     transaction.update(
       { PK: conversation.PK, SK: conversation.SK },
-      { lastMessage: input.content }
+      {
+        lastMessage: input.content,
+        // Unique per send, so mark-read can use it as an optimistic version
+        // even when two messages share the same millisecond.
+        lastMessageId: message.SK,
+        updatedAt: now,
+      }
     );
     for (const participantId of recipients) {
       transaction.increment(
@@ -67,5 +77,66 @@ export class MessageService {
     }
 
     return { message, recipients };
+  }
+
+  /**
+   * Mark a conversation read up to `lastReadAt` (the timestamp of the newest
+   * message the client has rendered). The unread counter is replaced with the
+   * number of messages committed after that point, not blindly set to zero.
+   *
+   * `ConversationRepository.markRead` guards the write with the conversation's
+   * `lastMessageId` snapshot. If a send commits in between, the condition fails
+   * and this loop retries with a fresh conversation and message snapshot, so
+   * the concurrent message stays unread instead of being lost.
+   */
+  async markRead(
+    conversationId: string,
+    userId: string,
+    lastReadAt?: string
+  ): Promise<{ unread: number }> {
+    // Capture the cutoff once so a retry after a concurrent send does not mark
+    // messages that arrived while this request was in flight as read.
+    const readAt = lastReadAt ?? new Date().toISOString();
+    const maxAttempts = 3;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const conversation = await this.conversationRepo.findById(conversationId);
+      if (!conversation) {
+        throw errorWithStatus(
+          `Conversation ${conversationId} not found`,
+          404
+        );
+      }
+      if (!conversation.participants.includes(userId)) {
+        throw errorWithStatus(
+          `User ${userId} is not a participant of conversation ${conversationId}`,
+          403
+        );
+      }
+
+      const unread = await this.messageRepo.countUnreadAfter(
+        conversationId,
+        userId,
+        readAt
+      );
+      const result = await this.conversationRepo.markRead(
+        conversationId,
+        userId,
+        unread,
+        readAt,
+        conversation.lastMessageId
+      );
+      if (result.status === "applied" || result.status === "stale") {
+        // `stale` means an out-of-order request is older than the read
+        // position already stored; return the current count so the client
+        // cannot locally resurrect unread messages it has already seen.
+        return { unread: result.unread };
+      }
+    }
+
+    throw errorWithStatus(
+      `Conversation ${conversationId} changed while marking messages as read`,
+      409
+    );
   }
 }
