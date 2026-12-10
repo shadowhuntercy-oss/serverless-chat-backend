@@ -21,6 +21,9 @@ provider:
     PUSHER_KEY: ${env:PUSHER_KEY, ''}
     PUSHER_SECRET: ${env:PUSHER_SECRET, ''}
     PUSHER_CLUSTER: ${env:PUSHER_CLUSTER, 'ap1'}
+    VAPID_PUBLIC_KEY: ${env:VAPID_PUBLIC_KEY, ''}
+    VAPID_PRIVATE_KEY: ${env:VAPID_PRIVATE_KEY, ''}
+    VAPID_SUBJECT: ${env:VAPID_SUBJECT, 'mailto:admin@ionic.messeger.com'}
 
   tags:
     Project: serverless
