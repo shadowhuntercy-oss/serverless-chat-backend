@@ -24,6 +24,7 @@ export const Gsi1Pk = {
   channel: (channelId: string) => `CHANNEL#${channelId}`,
   participant: (userId: string) => `PARTICIPANT#${userId}`,
   messages: (conversationId: string) => `MESSAGES#${conversationId}`,
+  pushSubscriptionsByUser: (userId: string) => `PUSHSUB#${userId}`,
 } as const;
 
 /** GSI1 sort keys. ISO timestamps sort lexicographically. */
@@ -34,6 +35,7 @@ export const Gsi1Sk = {
     `${createdAt}#CONVERSATION#${conversationId}`,
   message: (createdAt: string, messageId: string) =>
     `${createdAt}#MESSAGE#${messageId}`,
+  pushSubscription: (endpointHash: string) => `PUSHSUB#${endpointHash}`,
 } as const;
 
 /** Unique-lookup items stored in the base table (read with GetItem). */

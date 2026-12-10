@@ -3,6 +3,8 @@ import { MessageService } from "../../services/message.service";
 import { beginTransaction } from "../../db/transaction";
 import { RealtimePort } from "../../clients/realtime/realtime.port";
 import { TOPIC } from "../../clients/realtime/topics";
+import type { PushNotificationService } from "../../services/pushNotification.service";
+import type { UserRepoPort } from "../../repositories/user/user.repo.port";
 import {
   MarkReadRequestSchema,
   MessageParams,
@@ -14,7 +16,9 @@ import {
 export class MessageController {
   constructor(
     private readonly service: MessageService,
-    private readonly realtime?: RealtimePort
+    private readonly realtime?: RealtimePort,
+    private readonly pushNotifications?: PushNotificationService,
+    private readonly userRepo?: UserRepoPort
   ) {}
 
   /** GET /conversations/:id/messages */
@@ -55,16 +59,11 @@ export class MessageController {
     const params = MessageParamsSchema.parse(request.params) as MessageParams;
     const body = SendMessageRequestSchema.parse(request.body) as SendMessageRequest;
 
-    // The authenticated user is the sender. A body-supplied senderId is
-    // deliberately ignored so a caller cannot make the real user's unread
-    // counter look incremented (or avoid incrementing their own).
     const senderId = request.user?.userID;
     if (!senderId) {
       return reply.code(401).send({ message: "Missing token" });
     }
 
-    // The controller owns the transaction lifecycle: services enqueue writes,
-    // and only the controller commits (or discards) the whole unit of work.
     const transaction = beginTransaction();
     try {
       const { message, recipients } = await this.service.sendMessage(
@@ -74,9 +73,6 @@ export class MessageController {
       );
       await transaction.commit();
 
-      // Realtime delivery is a post-commit side effect: a provider outage must
-      // not undo a message that is already durably stored. Each participant
-      // subscribes to a channel named with their own userId.
       if (this.realtime) {
         for (const userId of recipients) {
           try {
@@ -93,6 +89,26 @@ export class MessageController {
             });
           } catch (error) {
             console.error("Failed to publish realtime message event", error);
+          }
+        }
+      }
+
+      if (this.pushNotifications?.isConfigured() && this.userRepo) {
+        const sender = await this.userRepo.findById(senderId).catch(() => null);
+        const title = sender?.username ? `New message from ${sender.username}` : "New message";
+        const bodyText = message.content.length > 120 ? `${message.content.slice(0, 117)}...` : message.content;
+        const url = `/messages?conversationId=${encodeURIComponent(params.id)}`;
+        for (const userId of recipients) {
+          try {
+            await this.pushNotifications.sendToUser(userId, {
+              title,
+              body: bodyText,
+              url,
+              conversationId: params.id,
+              senderId,
+            });
+          } catch (error) {
+            console.error("Failed to send web push notification", error);
           }
         }
       }

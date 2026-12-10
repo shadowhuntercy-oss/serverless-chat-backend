@@ -8,12 +8,15 @@ import { conversationRoutes } from "./api/conversation/conversation.route";
 import { messageRoutes } from "./api/message/message.route";
 import { authRoutes } from "./api/auth/auth.route";
 import { userRoutes } from "./api/user/user.route";
+import { pushRoutes } from "./api/push/push.route";
 import { ConversationRepository } from "./repositories/conversation/conversation.repository";
 import { MessageRepository } from "./repositories/message/message.repository";
 import { UserRepository } from "./repositories/user/user.repository";
+import { PushSubscriptionRepository } from "./repositories/pushSubscription/pushSubscription.repository";
 import { ConversationService } from "./services/conversation.service";
 import { MessageService } from "./services/message.service";
 import { AuthService } from "./services/auth.service";
+import { PushNotificationService } from "./services/pushNotification.service";
 import { requireAuth, AuthStrategy } from "./middlewares/index";
 import { createPusherRealtimeClient } from "./clients/realtime/pusher.client";
 
@@ -39,10 +42,12 @@ class Server {
     const conversationRepo = new ConversationRepository();
     const messageRepo = new MessageRepository();
     const userRepo = new UserRepository();
+    const pushSubRepo = new PushSubscriptionRepository();
 
     const conversationService = new ConversationService(conversationRepo, userRepo);
     const messageService = new MessageService(messageRepo, conversationRepo);
     const authService = new AuthService(userRepo);
+    const pushNotificationService = new PushNotificationService(pushSubRepo);
 
     authRoutes(app, authService);
     userRoutes(app);
@@ -52,7 +57,8 @@ class Server {
     const realtime = createPusherRealtimeClient();
 
     conversationRoutes(app, conversationService, authMiddleware, realtime);
-    messageRoutes(app, messageService, authMiddleware, realtime);
+    messageRoutes(app, messageService, authMiddleware, realtime, pushNotificationService, userRepo);
+    pushRoutes(app, pushSubRepo, authMiddleware);
   }
 
   /** Return the fully configured Fastify app. */
