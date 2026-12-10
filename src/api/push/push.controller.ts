@@ -17,8 +17,6 @@ export class PushController {
     const { subscription } = body;
 
     await this.repo.putSubscription({
-      PK: "",
-      SK: "",
       userId,
       endpoint: subscription.endpoint,
       keys: subscription.keys,

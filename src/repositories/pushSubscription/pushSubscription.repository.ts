@@ -47,6 +47,8 @@ export class PushSubscriptionRepository
     const endpointHash = PushSubscriptionRepository.endpointHash(item.endpoint);
     await this.put({
       ...item,
+      PK: PushSubscriptionRepository.pk(item.userId),
+      SK: PushSubscriptionRepository.sk(item.endpoint),
       ...gsi1Key(
         Gsi1Pk.pushSubscriptionsByUser(item.userId),
         Gsi1Sk.pushSubscription(endpointHash)
