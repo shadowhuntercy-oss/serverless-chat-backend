@@ -33,8 +33,8 @@ export class PushNotificationService {
 
   private async getWebPush(): Promise<WebPushModule> {
     if (!this.webPushPromise) {
-      this.webPushPromise = import("web-push").then((mod) => {
-        const webpush = (mod as any).default ?? mod;
+      this.webPushPromise = (new Function("return import('web-push')")() as Promise<any>).then((mod) => {
+        const webpush = mod.default ?? mod;
         if (this.vapidPublicKey && this.vapidPrivateKey) {
           webpush.setVapidDetails(this.vapidSubject, this.vapidPublicKey, this.vapidPrivateKey);
         }
