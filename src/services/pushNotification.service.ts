@@ -1,5 +1,7 @@
 import type { PushSubscriptionRepoPort } from "../repositories/pushSubscription/pushSubscription.repo.port";
 
+// force rebuild artifact
+
 export type PushPayload = {
   title: string;
   body: string;
