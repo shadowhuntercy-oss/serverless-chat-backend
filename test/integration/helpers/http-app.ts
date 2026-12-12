@@ -62,7 +62,7 @@ export function buildTestApp(): FastifyInstance {
 
   authRoutes(app, new AuthService(userRepo));
   healthRoutes(app);
-  userRoutes(app);
+  userRoutes(app, requireAuth(AuthStrategy.JWT));
   conversationRoutes(
     app,
     new ConversationService(conversationRepo, userRepo),

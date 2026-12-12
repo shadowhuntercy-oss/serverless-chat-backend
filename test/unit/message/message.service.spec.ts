@@ -76,6 +76,25 @@ describe("MessageService (unit, with mock repos + transaction)", () => {
     assert.equal(result[0].content, "newer");
   });
 
+  it("listMessagesPage returns one page and an opaque next cursor", async () => {
+    const first = await service.listMessagesPage("conv1", { limit: 1 });
+    assert.deepEqual(
+      first.items.map((m) => m.SK),
+      ["MESSAGE#m2"]
+    );
+    assert.deepEqual(first.lastEvaluatedKey, { offset: 1 });
+
+    const second = await service.listMessagesPage("conv1", {
+      limit: 1,
+      exclusiveStartKey: first.lastEvaluatedKey,
+    });
+    assert.deepEqual(
+      second.items.map((m) => m.SK),
+      ["MESSAGE#m1"]
+    );
+    assert.equal(second.lastEvaluatedKey, undefined);
+  });
+
   it("listMessages rejects an unknown conversation", async () => {
     await assert.rejects(
       service.listMessages("missing"),

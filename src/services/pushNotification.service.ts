@@ -8,6 +8,12 @@ export type PushPayload = {
   url: string;
   conversationId: string;
   senderId?: string;
+  senderName?: string;
+  messageId?: string;
+  encrypted?: boolean;
+  /** Ciphertext (or short plaintext) so the service worker can cache it. */
+  content?: string;
+  createdAt?: string;
 };
 
 type WebPushModule = typeof import("web-push");

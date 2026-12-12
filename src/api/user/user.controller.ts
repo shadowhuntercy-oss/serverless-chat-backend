@@ -1,5 +1,11 @@
 import { FastifyReply, FastifyRequest } from "fastify";
-import { UserListQuerySchema, UserListResponseSchema, UserSummary } from "./user.dto";
+import {
+  PublicKeysRequestSchema,
+  RegisterDeviceKeyRequestSchema,
+  UserListQuerySchema,
+  UserListResponseSchema,
+  UserSummary,
+} from "./user.dto";
 import { UserService } from "../../services/user.service";
 
 export class UserController {
@@ -17,6 +23,7 @@ export class UserController {
       username: user.username,
       email: user.email,
       createdAt: user.createdAt,
+      deviceKeys: user.deviceKeys ?? [],
     }));
 
     const response = {
@@ -28,5 +35,34 @@ export class UserController {
 
     const parsed = UserListResponseSchema.parse(response);
     reply.send(parsed);
+  }
+
+  /** PUT /users/me/device-key */
+  async registerDeviceKey(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<unknown> {
+    const userId = request.user?.userID;
+    if (!userId) {
+      return reply.code(401).send({ message: "Missing token" });
+    }
+
+    const body = RegisterDeviceKeyRequestSchema.parse(request.body ?? {});
+    const user = await this.userService.registerDeviceKey(userId, body);
+    if (!user) {
+      return reply.code(404).send({ message: "User not found" });
+    }
+
+    return reply.send({ deviceKeys: user.deviceKeys ?? [] });
+  }
+
+  /** POST /users/public-keys */
+  async listPublicKeys(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<unknown> {
+    const body = PublicKeysRequestSchema.parse(request.body ?? {});
+    const keys = await this.userService.getDeviceKeys(body.userIds);
+    return reply.send({ keys });
   }
 }

@@ -205,8 +205,51 @@ describe("HTTP /conversations/:id/messages (real repositories + test DynamoDB)",
       .set("Authorization", `Bearer ${token}`);
 
     assert.equal(response.statusCode, 200);
-    assert.equal(response.body.length, 1);
-    assert.equal(response.body[0].SK, sent.SK);
+    assert.equal(response.body.messages.length, 1);
+    assert.equal(response.body.messages[0].SK, sent.SK);
+    assert.equal(response.body.nextCursor, null);
+  });
+
+  it("GET /conversations/:id/messages paginates newest-first", async () => {
+    const conversationId = await seedConversation();
+    const now = Date.now();
+    const created: string[] = [];
+    for (let index = 0; index < 3; index++) {
+      const message = await messages.create({
+        PK: `CONVERSATION#${conversationId}`,
+        SK: `MESSAGE#${runId(`msg-${index}`)}`,
+        conversationId,
+        senderId: runId("sender"),
+        content: `page message ${index}`,
+        createdAt: new Date(now + index).toISOString(),
+      });
+      cleanup.track(message);
+      created.push(message.SK);
+    }
+
+    const first = await request
+      .get(`/conversations/${conversationId}/messages?limit=2`)
+      .set("Authorization", `Bearer ${token}`);
+    assert.equal(first.statusCode, 200);
+    assert.deepEqual(
+      first.body.messages.map((message: { SK: string }) => message.SK),
+      [created[2], created[1]]
+    );
+    assert.equal(typeof first.body.nextCursor, "string");
+
+    const second = await request
+      .get(
+        `/conversations/${conversationId}/messages?limit=2&cursor=${encodeURIComponent(
+          first.body.nextCursor
+        )}`
+      )
+      .set("Authorization", `Bearer ${token}`);
+    assert.equal(second.statusCode, 200);
+    assert.deepEqual(
+      second.body.messages.map((message: { SK: string }) => message.SK),
+      [created[0]]
+    );
+    assert.equal(second.body.nextCursor, null);
   });
 
   it("returns an error for a missing conversation", async () => {

@@ -69,4 +69,56 @@ describe("UserService (unit, with mock repo)", () => {
     assert.deepEqual(result.items, []);
     assert.equal(result.total, 0);
   });
+
+  it("registerDeviceKey stores and replaces a device public key", async () => {
+    const first = await service.registerDeviceKey("u1", {
+      deviceId: "device-a",
+      publicKey: "key-one",
+    });
+    assert.deepEqual(first?.deviceKeys, [
+      { deviceId: "device-a", publicKey: "key-one" },
+    ]);
+
+    const replaced = await service.registerDeviceKey("u1", {
+      deviceId: "device-a",
+      publicKey: "key-two",
+    });
+    assert.deepEqual(replaced?.deviceKeys, [
+      { deviceId: "device-a", publicKey: "key-two" },
+    ]);
+
+    const secondDevice = await service.registerDeviceKey("u1", {
+      deviceId: "device-b",
+      publicKey: "key-three",
+    });
+    assert.deepEqual(secondDevice?.deviceKeys, [
+      { deviceId: "device-a", publicKey: "key-two" },
+      { deviceId: "device-b", publicKey: "key-three" },
+    ]);
+  });
+
+  it("registerDeviceKey returns null for an unknown user", async () => {
+    const result = await service.registerDeviceKey("missing", {
+      deviceId: "device-a",
+      publicKey: "key-one",
+    });
+    assert.equal(result, null);
+  });
+
+  it("getDeviceKeys returns keys only for the requested users", async () => {
+    await service.registerDeviceKey("u1", {
+      deviceId: "device-a",
+      publicKey: "key-one",
+    });
+    await service.registerDeviceKey("u2", {
+      deviceId: "device-b",
+      publicKey: "key-two",
+    });
+
+    const keys = await service.getDeviceKeys(["u1", "missing", "u1"]);
+    assert.deepEqual(keys, {
+      u1: [{ deviceId: "device-a", publicKey: "key-one" }],
+      missing: [],
+    });
+  });
 });

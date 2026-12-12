@@ -1,5 +1,10 @@
 import { BaseRepoMock } from "../base.repo.mock";
-import { MessageRepoPort, MessageKey } from "./message.repo.port";
+import {
+  MessageRepoPort,
+  MessageKey,
+  MessagePage,
+  MessagePageOptions,
+} from "./message.repo.port";
 import { Message } from "../../models/message.model";
 
 export class MessageRepoMock
@@ -23,6 +28,23 @@ export class MessageRepoMock
         (a, b) =>
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
+  }
+
+  async findByConversationIdPage(
+    conversationId: string,
+    options: MessagePageOptions
+  ): Promise<MessagePage> {
+    const all = await this.findByConversationId(conversationId);
+    const offset = Number(
+      (options.exclusiveStartKey as { offset?: number } | undefined)?.offset ?? 0
+    );
+    const items = all.slice(offset, offset + options.limit);
+    const nextOffset = offset + options.limit;
+    return {
+      items,
+      lastEvaluatedKey:
+        nextOffset < all.length ? { offset: nextOffset } : undefined,
+    };
   }
 
   async countUnreadAfter(

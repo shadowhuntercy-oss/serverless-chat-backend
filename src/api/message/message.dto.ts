@@ -12,7 +12,9 @@ export type MessageParams = z.infer<typeof MessageParamsSchema>;
  * counters cannot be manipulated by spoofing `senderId`.
  */
 export const SendMessageRequestSchema = z.object({
-  content: z.string().min(1).max(1000),
+  content: z.string().min(1).max(40000),
+  /** Content is a client-side encrypted envelope; the server never decrypts it. */
+  encrypted: z.boolean().optional(),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
 
@@ -33,16 +35,35 @@ export const MarkReadResponseSchema = z.object({
 });
 export type MarkReadResponse = z.infer<typeof MarkReadResponseSchema>;
 
+/**
+ * Query params for GET /conversations/:id/messages.
+ * Pages are newest-first; `cursor` is the opaque value returned by the
+ * previous page. Omitting `cursor` starts at the newest message.
+ */
+export const ListMessagesQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().min(1).optional(),
+});
+export type ListMessagesQuery = z.infer<typeof ListMessagesQuerySchema>;
+
 /** Response body for message endpoints */
 export const MessageResponseSchema = z.object({
   PK: z.string(),
   SK: z.string(),
   conversationId: z.string(),
   content: z.string(),
+  encrypted: z.boolean().optional(),
   createdAt: z.string().datetime(),
   sender: z.string(),
 });
 export type MessageResponse = z.infer<typeof MessageResponseSchema>;
+
+/** Response body for GET /conversations/:id/messages. */
+export const MessagePageResponseSchema = z.object({
+  messages: z.array(MessageResponseSchema),
+  nextCursor: z.string().nullable(),
+});
+export type MessagePageResponse = z.infer<typeof MessagePageResponseSchema>;
 
 /** JSON Schema for Fastify route docs, derived from the DTOs above. */
 export const MessageParamsJsonSchema: Record<string, unknown> = z.toJSONSchema(

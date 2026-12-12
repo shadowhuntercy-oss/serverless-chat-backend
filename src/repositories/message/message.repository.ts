@@ -1,3 +1,4 @@
+import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import {
   BaseRepository,
   type BaseRepositoryOptions,
@@ -9,7 +10,12 @@ import {
   withMessageGsi1,
 } from "../../db/table-design";
 import { Message } from "../../models/message.model";
-import { MessageRepoPort, MessageKey } from "./message.repo.port";
+import {
+  MessageRepoPort,
+  MessageKey,
+  MessagePage,
+  MessagePageOptions,
+} from "./message.repo.port";
 
 export class MessageRepository extends BaseRepository<
   Message,
@@ -63,6 +69,39 @@ export class MessageRepository extends BaseRepository<
     });
 
     return items.filter((message) => !message.isDeleted);
+  }
+
+  async findByConversationIdPage(
+    conversationId: string,
+    options: MessagePageOptions
+  ): Promise<MessagePage> {
+    const result = await this.client.send(
+      new QueryCommand({
+        TableName: this.getTableName(),
+        IndexName: GSI1.name,
+        KeyConditionExpression: "#gsi1pk = :pk",
+        ExpressionAttributeNames: { "#gsi1pk": GSI1.pk },
+        ExpressionAttributeValues: {
+          ":pk": Gsi1Pk.messages(conversationId),
+        },
+        ScanIndexForward: false,
+        Limit: options.limit,
+        ...(options.exclusiveStartKey
+          ? { ExclusiveStartKey: options.exclusiveStartKey }
+          : {}),
+      })
+    );
+
+    const items = ((result.Items as Message[] | undefined) ?? []).filter(
+      (message) => !message.isDeleted
+    );
+
+    return {
+      items,
+      lastEvaluatedKey: result.LastEvaluatedKey as
+        | Record<string, unknown>
+        | undefined,
+    };
   }
 
   async countUnreadAfter(

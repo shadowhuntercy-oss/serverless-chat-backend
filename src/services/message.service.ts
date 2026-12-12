@@ -1,5 +1,9 @@
 import { randomUUID } from "crypto";
-import { MessageRepoPort } from "../repositories/message/message.repo.port";
+import {
+  MessagePage,
+  MessagePageOptions,
+  MessageRepoPort,
+} from "../repositories/message/message.repo.port";
 import { UnreadCounter, withMessageGsi1 } from "../db/table-design";
 import { ConversationRepoPort } from "../repositories/conversation/conversation.repo.port";
 import { Message } from "../models/message.model";
@@ -24,13 +28,25 @@ export class MessageService {
     return this.messageRepo.findByConversationId(conversationId);
   }
 
+  /** One newest-first page of messages, following an opaque cursor. */
+  async listMessagesPage(
+    conversationId: string,
+    options: MessagePageOptions
+  ): Promise<MessagePage> {
+    const conversation = await this.conversationRepo.findById(conversationId);
+    if (!conversation) {
+      throw new Error(`Conversation ${conversationId} not found`);
+    }
+    return this.messageRepo.findByConversationIdPage(conversationId, options);
+  }
+
   /**
    * Enqueue a message and its conversation metadata in the caller's
    * transaction. The caller commits (or rolls back) the unit of work.
    */
   async sendMessage(
     conversationId: string,
-    input: { senderId: string; content: string },
+    input: { senderId: string; content: string; encrypted?: boolean },
     transaction: WriteTransaction
   ): Promise<{ message: Message; recipients: string[] }> {
     const conversation = await this.conversationRepo.findById(conversationId);
@@ -47,6 +63,7 @@ export class MessageService {
       conversationId,
       senderId: input.senderId,
       content: input.content,
+      ...(input.encrypted ? { encrypted: true } : {}),
       createdAt: now,
     };
 

@@ -5,6 +5,7 @@ import { buildTestApp, runId, TestDbCleanup } from "../helpers/http-app";
 import { createRequest, type TestRequest } from "../helpers/request";
 import { UserRepository } from "../../../src/repositories/user/user.repository";
 import { makeUser } from "../../helpers/fixtures";
+import { signToken } from "../../../src/services/auth.service";
 
 describe("HTTP /users (real repositories + test DynamoDB)", () => {
   let app: FastifyInstance;
@@ -70,5 +71,38 @@ describe("HTTP /users (real repositories + test DynamoDB)", () => {
     assert.equal(response.statusCode, 200);
     assert.equal(response.body.total, 0);
     assert.deepEqual(response.body.users, []);
+  });
+
+  it("PUT /users/me/device-key registers a public key and exposes it to participants", async () => {
+    const userId = runId("devkey");
+    const username = runId("devkey-user");
+    const user = await repo.create(makeUser(userId, { username }));
+    cleanup.track(user);
+    const token = await signToken({ username, userID: userId, channelID: "" });
+
+    const deviceKey = { deviceId: "device-a", publicKey: '{"kty":"EC"}' };
+    const response = await app.inject({
+      method: "PUT",
+      url: "/users/me/device-key",
+      headers: { authorization: `Bearer ${token}` },
+      payload: deviceKey,
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json().deviceKeys, [deviceKey]);
+
+    const publicKeys = await request
+      .post("/users/public-keys")
+      .send({ userIds: [userId] });
+    assert.equal(publicKeys.statusCode, 200);
+    assert.deepEqual(publicKeys.body.keys[userId], [deviceKey]);
+  });
+
+  it("PUT /users/me/device-key requires a Bearer token", async () => {
+    const response = await app.inject({
+      method: "PUT",
+      url: "/users/me/device-key",
+      payload: { deviceId: "device-a", publicKey: "key" },
+    });
+    assert.equal(response.statusCode, 401);
   });
 });

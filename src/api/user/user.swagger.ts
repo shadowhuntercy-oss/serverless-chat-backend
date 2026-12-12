@@ -1,4 +1,9 @@
-import { UserListQueryJsonSchema, UserListResponseJsonSchema } from "./user.dto";
+import {
+  PublicKeysRequestJsonSchema,
+  RegisterDeviceKeyRequestJsonSchema,
+  UserListQueryJsonSchema,
+  UserListResponseJsonSchema,
+} from "./user.dto";
 
 /** Individual user routes */
 export const userDoc = {
@@ -40,7 +45,27 @@ export const userDoc = {
       },
     },
   },
+  "/users/me/device-key": {
+    put: {
+      tags: ["User"],
+      summary: "Register or replace this device's E2EE public key",
+      body: RegisterDeviceKeyRequestJsonSchema,
+    },
+  },
+  "/users/public-keys": {
+    post: {
+      tags: ["User"],
+      summary: "Fetch participants' E2EE device public keys",
+      body: PublicKeysRequestJsonSchema,
+    },
+  },
 };
 
 /** Fastify route schema for listing users */
 export const listUserDoc = userDoc["/users"].get;
+
+/** Fastify route schema for registering a device key */
+export const registerDeviceKeyDoc = userDoc["/users/me/device-key"].put;
+
+/** Fastify route schema for bulk public-key lookup */
+export const publicKeysDoc = userDoc["/users/public-keys"].post;

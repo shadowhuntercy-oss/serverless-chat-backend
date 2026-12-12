@@ -6,12 +6,31 @@ import { TOPIC } from "../../clients/realtime/topics";
 import type { PushNotificationService } from "../../services/pushNotification.service";
 import type { UserRepoPort } from "../../repositories/user/user.repo.port";
 import {
+  ListMessagesQuerySchema,
   MarkReadRequestSchema,
   MessageParams,
   MessageParamsSchema,
   SendMessageRequest,
   SendMessageRequestSchema,
 } from "./message.dto";
+
+function encodeCursor(
+  key: Record<string, unknown> | undefined
+): string | null {
+  if (!key) return null;
+  return Buffer.from(JSON.stringify(key), "utf8").toString("base64url");
+}
+
+function decodeCursor(cursor?: string): Record<string, unknown> | undefined {
+  if (!cursor) return undefined;
+  const parsed: unknown = JSON.parse(
+    Buffer.from(cursor, "base64url").toString("utf8")
+  );
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid cursor");
+  }
+  return parsed as Record<string, unknown>;
+}
 
 export class MessageController {
   constructor(
@@ -27,8 +46,23 @@ export class MessageController {
     reply: FastifyReply
   ): Promise<unknown> {
     const params = MessageParamsSchema.parse(request.params) as MessageParams;
-    const messages = await this.service.listMessages(params.id);
-    return reply.send(messages);
+    const query = ListMessagesQuerySchema.parse(request.query ?? {});
+
+    let exclusiveStartKey: Record<string, unknown> | undefined;
+    try {
+      exclusiveStartKey = decodeCursor(query.cursor);
+    } catch {
+      return reply.code(400).send({ message: "Invalid message cursor" });
+    }
+
+    const page = await this.service.listMessagesPage(params.id, {
+      limit: query.limit,
+      exclusiveStartKey,
+    });
+    return reply.send({
+      messages: page.items,
+      nextCursor: encodeCursor(page.lastEvaluatedKey),
+    });
   }
 
   /** POST /conversations/:id/read */
@@ -68,7 +102,11 @@ export class MessageController {
     try {
       const { message, recipients } = await this.service.sendMessage(
         params.id,
-        { senderId, content: body.content },
+        {
+          senderId,
+          content: body.content,
+          encrypted: body.encrypted,
+        },
         transaction
       );
       await transaction.commit();
@@ -84,6 +122,7 @@ export class MessageController {
                 messageId: message.SK.replace(/^MESSAGE#/, ""),
                 senderId: message.senderId,
                 content: message.content,
+                ...(message.encrypted ? { encrypted: true } : {}),
                 createdAt: message.createdAt,
               },
             });
@@ -96,7 +135,11 @@ export class MessageController {
       if (this.pushNotifications?.isConfigured() && this.userRepo) {
         const sender = await this.userRepo.findById(senderId).catch(() => null);
         const title = sender?.username ? `New message from ${sender.username}` : "New message";
-        const bodyText = message.content.length > 120 ? `${message.content.slice(0, 117)}...` : message.content;
+        const bodyText = message.encrypted
+          ? "You received an encrypted message"
+          : message.content.length > 120
+            ? `${message.content.slice(0, 117)}...`
+            : message.content;
         const url = `/messages?conversationId=${encodeURIComponent(params.id)}`;
         for (const userId of recipients) {
           try {
@@ -106,6 +149,16 @@ export class MessageController {
               url,
               conversationId: params.id,
               senderId,
+              senderName: sender?.username,
+              messageId: message.SK.replace(/^MESSAGE#/, ""),
+              encrypted: message.encrypted,
+              // Base64 ciphertext is larger than the plaintext it protects.
+              // Skip oversized envelopes (push services cap payload size) and
+              // let the next sync fetch them instead.
+              ...(message.content.length <= 3000
+                ? { content: message.content }
+                : {}),
+              createdAt: message.createdAt,
             });
           } catch (error) {
             console.error("Failed to send web push notification", error);

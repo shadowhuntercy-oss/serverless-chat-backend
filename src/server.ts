@@ -50,11 +50,12 @@ class Server {
     const pushNotificationService = new PushNotificationService(pushSubRepo);
 
     authRoutes(app, authService);
-    userRoutes(app);
 
     // Protected routes
     const authMiddleware = requireAuth(AuthStrategy.JWT);
     const realtime = createPusherRealtimeClient();
+
+    userRoutes(app, authMiddleware);
 
     conversationRoutes(app, conversationService, authMiddleware, realtime);
     messageRoutes(app, messageService, authMiddleware, realtime, pushNotificationService, userRepo);

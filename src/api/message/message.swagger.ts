@@ -11,12 +11,25 @@ export const messageDoc = {
       tags: ["Message"],
       summary: "List messages for a conversation",
       params: MessageParamsJsonSchema,
+      querystring: {
+        type: "object",
+        properties: {
+          limit: { type: "integer", minimum: 1, maximum: 100, default: 50 },
+          cursor: { type: "string" },
+        },
+      },
       response: {
         200: {
-          description: "List of messages",
-          type: "array",
-          items: {
-            $ref: "/components/schemas/MessageResponseSchema",
+          description: "Newest-first page of messages",
+          type: "object",
+          properties: {
+            messages: {
+              type: "array",
+              items: {
+                $ref: "/components/schemas/MessageResponseSchema",
+              },
+            },
+            nextCursor: { type: "string", nullable: true },
           },
         },
       },
