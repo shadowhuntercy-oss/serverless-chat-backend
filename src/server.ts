@@ -19,6 +19,7 @@ import { AuthService } from "./services/auth.service";
 import { PushNotificationService } from "./services/pushNotification.service";
 import { requireAuth, AuthStrategy } from "./middlewares/index";
 import { createPusherRealtimeClient } from "./clients/realtime/pusher.client";
+import { createS3AttachmentStore } from "./clients/attachment/s3AttachmentStore";
 
 class Server {
   private readonly app: FastifyInstance;
@@ -46,6 +47,9 @@ class Server {
 
     const conversationService = new ConversationService(conversationRepo, userRepo);
     const messageService = new MessageService(messageRepo, conversationRepo);
+    // Attachment routes return 503 unless a store is wired in. The factory
+    // returns null when no bucket is configured (tests, offline local dev).
+    messageService.attachmentStore = createS3AttachmentStore();
     const authService = new AuthService(userRepo);
     const pushNotificationService = new PushNotificationService(pushSubRepo);
 

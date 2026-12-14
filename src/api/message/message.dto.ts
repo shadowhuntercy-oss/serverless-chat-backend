@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MessageAttachmentSchema } from "../../models/attachment.model";
 
 /** Path params for message endpoints */
 export const MessageParamsSchema = z.object({
@@ -15,6 +16,8 @@ export const SendMessageRequestSchema = z.object({
   content: z.string().min(1).max(40000),
   /** Content is a client-side encrypted envelope; the server never decrypts it. */
   encrypted: z.boolean().optional(),
+  /** Attachment metadata for an object that was already uploaded to S3. */
+  attachment: MessageAttachmentSchema.optional(),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
 
@@ -53,6 +56,7 @@ export const MessageResponseSchema = z.object({
   conversationId: z.string(),
   content: z.string(),
   encrypted: z.boolean().optional(),
+  attachment: MessageAttachmentSchema.optional(),
   createdAt: z.string().datetime(),
   sender: z.string(),
 });
@@ -76,5 +80,62 @@ export const SendMessageRequestJsonSchema: Record<string, unknown> = z.toJSONSch
 );
 export const MarkReadRequestJsonSchema: Record<string, unknown> = z.toJSONSchema(
   MarkReadRequestSchema,
+  { target: "draft-7" },
+);
+
+/** Parameters for attachment URL routes. */
+export const MessageAttachmentParams = z.object({
+  id: z.string(),
+  messageId: z.string(),
+});
+export type MessageAttachmentParams = z.infer<typeof MessageAttachmentParams>;
+
+/** JSON Schema for MessageAttachmentParams. */
+export const MessageAttachmentParamsSchema = z.object({
+  id: z.string(),
+  messageId: z.string(),
+});
+
+/** Request body for POST /conversations/:id/attachments. */
+export const CreateAttachmentUploadRequestSchema = z.object({
+  mimeType: z.string().min(1).max(200),
+  size: z.number().int().positive().max(50 * 1024 * 1024),
+});
+export type CreateAttachmentUploadRequest = z.infer<typeof CreateAttachmentUploadRequestSchema>;
+
+/** Response body for POST /conversations/:id/attachments. */
+export const CreateAttachmentUploadResponseSchema = z.object({
+  /** Object key to include in the message's attachment metadata. */
+  key: z.string().min(1),
+  uploadUrl: z.string().url(),
+  expiresIn: z.number().int().positive(),
+  headers: z.record(z.string(), z.string()).optional(),
+});
+export type CreateAttachmentUploadResponse = z.infer<typeof CreateAttachmentUploadResponseSchema>;
+
+/** Parameters for attachment download/get routes. */
+export const MessageAttachmentDownloadParams = z.object({
+  conversationId: z.string(),
+  messageId: z.string(),
+});
+export type MessageAttachmentDownloadParams = z.infer<typeof MessageAttachmentDownloadParams>;
+
+/** JSON Schema for MessageAttachmentDownloadParams. */
+export const MessageAttachmentDownloadParamsSchema = z.object({
+  conversationId: z.string(),
+  messageId: z.string(),
+});
+
+/** Response body for GET /conversations/:id/messages/:messageId/attachment. */
+export const CreateAttachmentDownloadResponseSchema = z.object({
+  url: z.string().url(),
+  expiresIn: z.number().int().positive(),
+  mimeType: z.string().min(1).max(200),
+});
+export type CreateAttachmentDownloadResponse = z.infer<typeof CreateAttachmentDownloadResponseSchema>;
+
+/** JSON Schema for CreateAttachmentDownloadResponse. */
+export const CreateAttachmentDownloadResponseJsonSchema: Record<string, unknown> = z.toJSONSchema(
+  CreateAttachmentDownloadResponseSchema,
   { target: "draft-7" },
 );

@@ -12,6 +12,7 @@ import {
   MessageParamsSchema,
   SendMessageRequest,
   SendMessageRequestSchema,
+  CreateAttachmentUploadRequestSchema,
 } from "./message.dto";
 
 function encodeCursor(
@@ -106,6 +107,7 @@ export class MessageController {
           senderId,
           content: body.content,
           encrypted: body.encrypted,
+          attachment: body.attachment,
         },
         transaction
       );
@@ -171,5 +173,43 @@ export class MessageController {
       transaction.rollback();
       throw error;
     }
+  }
+
+  /** POST /conversations/:id/attachments */
+  async createAttachmentUpload(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<unknown> {
+    const body = CreateAttachmentUploadRequestSchema.parse(request.body ?? {});
+    const userId = request.user?.userID;
+    if (!userId) {
+      return reply.code(401).send({ message: "Missing token" });
+    }
+
+    const result = await this.service.createAttachmentUpload({
+      conversationId: (request.params as any).id,
+      userId,
+      mimeType: body.mimeType,
+      size: body.size,
+    });
+    return reply.send(result);
+  }
+
+  /** GET /conversations/:id/messages/:messageId/attachment */
+  async createAttachmentDownload(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<unknown> {
+    const userId = request.user?.userID;
+    if (!userId) {
+      return reply.code(401).send({ message: "Missing token" });
+    }
+
+    const result = await this.service.createAttachmentDownload({
+      conversationId: (request.params as any).id,
+      messageId: (request.params as any).messageId,
+      userId,
+    });
+    return reply.send(result);
   }
 }

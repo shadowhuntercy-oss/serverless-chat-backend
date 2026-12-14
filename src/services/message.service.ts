@@ -7,6 +7,7 @@ import {
 import { UnreadCounter, withMessageGsi1 } from "../db/table-design";
 import { ConversationRepoPort } from "../repositories/conversation/conversation.repo.port";
 import { Message } from "../models/message.model";
+import type { MessageAttachment } from "../models/attachment.model";
 import { WriteTransaction } from "../db/transaction";
 
 function errorWithStatus(message: string, statusCode: number): Error {
@@ -18,6 +19,22 @@ export class MessageService {
     private readonly messageRepo: MessageRepoPort,
     private readonly conversationRepo: ConversationRepoPort
   ) {}
+
+  /** Optional S3 attachment store; set during integration/test setup. */
+  attachmentStore?: import("../clients/attachment/s3AttachmentStore").AttachmentStorePort | null;
+
+  private async requireParticipant(
+    conversationId: string,
+    userId: string
+  ): Promise<void> {
+    const conversation = await this.conversationRepo.findById(conversationId);
+    if (!conversation || !conversation.participants.includes(userId)) {
+      throw errorWithStatus(
+        `User ${userId} is not a participant of conversation ${conversationId}`,
+        403
+      );
+    }
+  }
 
   /** List messages for a conversation (sample data). */
   async listMessages(conversationId: string): Promise<Message[]> {
@@ -46,12 +63,27 @@ export class MessageService {
    */
   async sendMessage(
     conversationId: string,
-    input: { senderId: string; content: string; encrypted?: boolean },
+    input: {
+      senderId: string;
+      content: string;
+      encrypted?: boolean;
+      attachment?: MessageAttachment;
+    },
     transaction: WriteTransaction
   ): Promise<{ message: Message; recipients: string[] }> {
     const conversation = await this.conversationRepo.findById(conversationId);
     if (!conversation) {
       throw new Error(`Conversation ${conversationId} not found`);
+    }
+
+    if (
+      input.attachment &&
+      !input.attachment.key.startsWith(`${conversationId}/`)
+    ) {
+      throw errorWithStatus(
+        "Attachment key does not belong to this conversation",
+        403
+      );
     }
 
     const messageId = randomUUID();
@@ -64,6 +96,7 @@ export class MessageService {
       senderId: input.senderId,
       content: input.content,
       ...(input.encrypted ? { encrypted: true } : {}),
+      ...(input.attachment ? { attachment: input.attachment } : {}),
       createdAt: now,
     };
 
@@ -155,5 +188,84 @@ export class MessageService {
       `Conversation ${conversationId} changed while marking messages as read`,
       409
     );
+  }
+
+  /** POST /conversations/:id/attachments */
+  async createAttachmentUpload(
+    input: {
+      conversationId: string;
+      userId: string;
+      mimeType: string;
+      size: number;
+    }
+  ): Promise<{
+    key: string;
+    uploadUrl: string;
+    expiresIn: number;
+    headers?: Record<string, string>;
+  }> {
+    if (!this.attachmentStore) {
+      throw errorWithStatus("Attachment storage is not configured", 503);
+    }
+    await this.requireParticipant(input.conversationId, input.userId);
+
+    // Scope the key to the conversation so a message can never reference an
+    // object uploaded by an unrelated conversation.
+    const key = `${input.conversationId}/${randomUUID()}`;
+    const url = await this.attachmentStore!.createUploadUrl({
+      key,
+      size: input.size,
+      mimeType: input.mimeType,
+    });
+    return {
+      key,
+      uploadUrl: url.url,
+      expiresIn: url.expiresIn,
+      headers: url.headers,
+    };
+  }
+
+  /** GET /conversations/:id/messages/:messageId/attachment */
+  async createAttachmentDownload(
+    input: {
+      conversationId: string;
+      messageId: string;
+      userId: string;
+    }
+  ): Promise<{
+    url: string;
+    expiresIn: number;
+    mimeType: string;
+  }> {
+    if (!this.attachmentStore) {
+      throw errorWithStatus("Attachment storage is not configured", 503);
+    }
+    await this.requireParticipant(input.conversationId, input.userId);
+
+    const message = await this.messageRepo.findById(
+      input.conversationId,
+      input.messageId
+    );
+    if (!message) {
+      throw errorWithStatus(
+        `Message ${input.messageId} not found in conversation ${input.conversationId}`,
+        404
+      );
+    }
+    if (!message.attachment) {
+      throw errorWithStatus(
+        `Message ${input.messageId} has no attachment`,
+        404
+      );
+    }
+
+    const url = await this.attachmentStore!.createDownloadUrl(
+      message.attachment.key
+    );
+    return {
+      url: url.url,
+      expiresIn: url.expiresIn,
+      mimeType: message.attachment.mimeType,
+    };
   }
 }

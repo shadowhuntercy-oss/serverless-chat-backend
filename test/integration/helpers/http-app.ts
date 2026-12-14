@@ -28,6 +28,7 @@ import { ConversationRepository } from "../../../src/repositories/conversation/c
 import { MessageRepository } from "../../../src/repositories/message/message.repository";
 import { requireAuth, AuthStrategy } from "../../../src/middlewares";
 import { RealtimeClientMock } from "../../../src/clients/realtime/realtime.client.mock";
+import type { AttachmentStorePort } from "../../../src/clients/attachment/s3AttachmentStore";
 
 dotenv.config({ path: resolve(__dirname, "../../../src/.env.test"), override: true });
 
@@ -52,13 +53,17 @@ export function setupTestDb(): DynamoDBDocumentClient {
 }
 
 /** Build the real HTTP app with real repositories backed by the test table. */
-export function buildTestApp(): FastifyInstance {
+export function buildTestApp(
+  options: { attachmentStore?: AttachmentStorePort | null } = {}
+): FastifyInstance {
   setupTestDb();
   const app = Fastify({ logger: false });
 
   const userRepo = new UserRepository();
   const conversationRepo = new ConversationRepository();
   const messageRepo = new MessageRepository();
+  const messageService = new MessageService(messageRepo, conversationRepo);
+  messageService.attachmentStore = options.attachmentStore;
 
   authRoutes(app, new AuthService(userRepo));
   healthRoutes(app);
@@ -71,7 +76,7 @@ export function buildTestApp(): FastifyInstance {
   );
   messageRoutes(
     app,
-    new MessageService(messageRepo, conversationRepo),
+    messageService,
     requireAuth(AuthStrategy.JWT),
     realtimeMock
   );
