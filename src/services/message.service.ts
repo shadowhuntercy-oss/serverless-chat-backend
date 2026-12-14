@@ -68,8 +68,11 @@ export class MessageService {
       content: string;
       encrypted?: boolean;
       attachment?: MessageAttachment;
+      /** Optional fixed timestamp to preserve offline-created order in bulk sends. */
+      createdAt?: string;
     },
-    transaction: WriteTransaction
+    transaction: WriteTransaction,
+    options: { updateConversation?: boolean; incrementUnread?: boolean } = {}
   ): Promise<{ message: Message; recipients: string[] }> {
     const conversation = await this.conversationRepo.findById(conversationId);
     if (!conversation) {
@@ -87,7 +90,7 @@ export class MessageService {
     }
 
     const messageId = randomUUID();
-    const now = new Date().toISOString();
+    const now = input.createdAt ?? new Date().toISOString();
 
     const message: Message = {
       PK: `CONVERSATION#${conversationId}`,
@@ -108,22 +111,30 @@ export class MessageService {
     // read-modify-write of conversation.unreadMessage could lose counts when
     // two messages were sent concurrently.
     transaction.put(withMessageGsi1(message));
-    transaction.update(
-      { PK: conversation.PK, SK: conversation.SK },
-      {
-        lastMessage: input.content,
-        // Unique per send, so mark-read can use it as an optimistic version
-        // even when two messages share the same millisecond.
-        lastMessageId: message.SK,
-        updatedAt: now,
-      }
-    );
-    for (const participantId of recipients) {
-      transaction.increment(
-        UnreadCounter.key(conversationId, participantId),
-        UnreadCounter.attribute,
-        1
+    // A message flushed from the offline outbox can be older than the newest
+    // message already in the conversation. Persist it in order but do not roll
+    // the conversation preview (and mark-read version) backwards.
+    const previewIsNewer = !conversation.updatedAt || now >= conversation.updatedAt;
+    if (options.updateConversation !== false && previewIsNewer) {
+      transaction.update(
+        { PK: conversation.PK, SK: conversation.SK },
+        {
+          lastMessage: input.content,
+          // Unique per send, so mark-read can use it as an optimistic version
+          // even when two messages share the same millisecond.
+          lastMessageId: message.SK,
+          updatedAt: now,
+        }
       );
+    }
+    if (options.incrementUnread !== false) {
+      for (const participantId of recipients) {
+        transaction.increment(
+          UnreadCounter.key(conversationId, participantId),
+          UnreadCounter.attribute,
+          1
+        );
+      }
     }
 
     return { message, recipients };

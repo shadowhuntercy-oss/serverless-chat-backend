@@ -1,8 +1,10 @@
 import { FastifyReply, FastifyRequest } from "fastify";
+import { ZodError } from "zod";
 import { MessageService } from "../../services/message.service";
 import { beginTransaction } from "../../db/transaction";
 import { RealtimePort } from "../../clients/realtime/realtime.port";
 import { TOPIC } from "../../clients/realtime/topics";
+import { UnreadCounter } from "../../db/table-design";
 import type { PushNotificationService } from "../../services/pushNotification.service";
 import type { UserRepoPort } from "../../repositories/user/user.repo.port";
 import {
@@ -12,6 +14,7 @@ import {
   MessageParamsSchema,
   SendMessageRequest,
   SendMessageRequestSchema,
+  SendMessagesBulkRequestSchema,
   CreateAttachmentUploadRequestSchema,
 } from "./message.dto";
 
@@ -86,6 +89,65 @@ export class MessageController {
     return reply.send({ conversationId: params.id, unread: result.unread });
   }
 
+  private async publishMessage(
+    conversationId: string,
+    senderId: string,
+    message: any,
+    recipients: string[]
+  ): Promise<void> {
+    if (this.realtime) {
+      for (const userId of recipients) {
+        try {
+          await this.realtime.publish({
+            channel: userId,
+            event: TOPIC.PRIVATE_MESSAGE,
+            payload: {
+              conversationId,
+              messageId: message.SK.replace(/^MESSAGE#/, ""),
+              senderId: message.senderId,
+              content: message.content,
+              ...(message.encrypted ? { encrypted: true } : {}),
+              ...(message.attachment ? { attachment: message.attachment } : {}),
+              createdAt: message.createdAt,
+            },
+          });
+        } catch (error) {
+          console.error("Failed to publish realtime message event", error);
+        }
+      }
+    }
+
+    if (this.pushNotifications?.isConfigured() && this.userRepo) {
+      const sender = await this.userRepo.findById(senderId).catch(() => null);
+      const title = sender?.username ? `New message from ${sender.username}` : "New message";
+      const bodyText = message.encrypted
+        ? "You received an encrypted message"
+        : message.content.length > 120
+          ? `${message.content.slice(0, 117)}...`
+          : message.content;
+      const url = `/messages?conversationId=${encodeURIComponent(conversationId)}`;
+      for (const userId of recipients) {
+        try {
+          await this.pushNotifications.sendToUser(userId, {
+            title,
+            body: bodyText,
+            url,
+            conversationId,
+            senderId,
+            senderName: sender?.username,
+            messageId: message.SK.replace(/^MESSAGE#/, ""),
+            encrypted: message.encrypted,
+            ...(message.content.length <= 3000 ? { content: message.content } : {}),
+            ...(message.attachment ? { attachment: message.attachment } : {}),
+            createdAt: message.createdAt,
+          });
+        } catch (error) {
+          console.error("Failed to send web push notification", error);
+        }
+      }
+    }
+  }
+
   /** POST /conversations/:id/messages */
   async sendMessage(
     request: FastifyRequest,
@@ -112,63 +174,136 @@ export class MessageController {
         transaction
       );
       await transaction.commit();
-
-      if (this.realtime) {
-        for (const userId of recipients) {
-          try {
-            await this.realtime.publish({
-              channel: userId,
-              event: TOPIC.PRIVATE_MESSAGE,
-              payload: {
-                conversationId: params.id,
-                messageId: message.SK.replace(/^MESSAGE#/, ""),
-                senderId: message.senderId,
-                content: message.content,
-                ...(message.encrypted ? { encrypted: true } : {}),
-                createdAt: message.createdAt,
-              },
-            });
-          } catch (error) {
-            console.error("Failed to publish realtime message event", error);
-          }
-        }
-      }
-
-      if (this.pushNotifications?.isConfigured() && this.userRepo) {
-        const sender = await this.userRepo.findById(senderId).catch(() => null);
-        const title = sender?.username ? `New message from ${sender.username}` : "New message";
-        const bodyText = message.encrypted
-          ? "You received an encrypted message"
-          : message.content.length > 120
-            ? `${message.content.slice(0, 117)}...`
-            : message.content;
-        const url = `/messages?conversationId=${encodeURIComponent(params.id)}`;
-        for (const userId of recipients) {
-          try {
-            await this.pushNotifications.sendToUser(userId, {
-              title,
-              body: bodyText,
-              url,
-              conversationId: params.id,
-              senderId,
-              senderName: sender?.username,
-              messageId: message.SK.replace(/^MESSAGE#/, ""),
-              encrypted: message.encrypted,
-              // Base64 ciphertext is larger than the plaintext it protects.
-              // Skip oversized envelopes (push services cap payload size) and
-              // let the next sync fetch them instead.
-              ...(message.content.length <= 3000
-                ? { content: message.content }
-                : {}),
-              createdAt: message.createdAt,
-            });
-          } catch (error) {
-            console.error("Failed to send web push notification", error);
-          }
-        }
-      }
-
+      await this.publishMessage(params.id, senderId, message, recipients);
       return reply.code(201).send(message);
+    } catch (error) {
+      transaction.rollback();
+      throw error;
+    }
+  }
+
+  /**
+   * POST /messages/bulk
+   *
+   * Flushes messages composed while offline. The client sends every queued
+   * message in one request, already sorted by its original compose time, so the
+   * server can persist them atomically and preserve that order.
+   *
+   * The conversation preview is only updated once per conversation, using the
+   * last (newest) message for that conversation in the batch.
+   */
+  async sendMessagesBulk(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<unknown> {
+    let body: ReturnType<typeof SendMessagesBulkRequestSchema.parse>;
+    try {
+      body = SendMessagesBulkRequestSchema.parse(request.body);
+    } catch (error) {
+      if (error instanceof ZodError) {
+        return reply.code(400).send({
+          message: "Invalid bulk message payload",
+          errors: error.issues.map((issue) => issue.message),
+        });
+      }
+      throw error;
+    }
+
+    const senderId = request.user?.userID;
+    if (!senderId) {
+      return reply.code(401).send({ message: "Missing token" });
+    }
+
+    // The last item per conversation updates its preview, so a batch that spans
+    // several conversations still ends with the correct last message in each.
+    const lastIndexByConversation = new Map<string, number>();
+    body.messages.forEach((item, index) => {
+      lastIndexByConversation.set(item.conversationId, index);
+    });
+
+    const transaction = beginTransaction();
+    try {
+      const created: Array<{
+        message: any;
+        recipients: string[];
+        clientMessageId?: string;
+      }> = [];
+
+      // DynamoDB transactions allow only one operation per item. Several queued
+      // messages can target the same unread counter, so aggregate the increments
+      // and apply each counter once.
+      const unreadIncrements = new Map<
+        string,
+        { conversationId: string; userId: string; count: number }
+      >();
+
+      for (let index = 0; index < body.messages.length; index++) {
+        const item = body.messages[index];
+        const isLastForConversation =
+          lastIndexByConversation.get(item.conversationId) === index;
+        const { message, recipients } = await this.service.sendMessage(
+          item.conversationId,
+          {
+            senderId,
+            content: item.content,
+            encrypted: item.encrypted,
+            attachment: item.attachment,
+            createdAt: item.createdAt,
+          },
+          transaction,
+          {
+            updateConversation: isLastForConversation,
+            incrementUnread: false,
+          }
+        );
+        for (const recipient of recipients) {
+          const key = `${item.conversationId}\u0000${recipient}`;
+          const entry = unreadIncrements.get(key);
+          if (entry) {
+            entry.count += 1;
+          } else {
+            unreadIncrements.set(key, {
+              conversationId: item.conversationId,
+              userId: recipient,
+              count: 1,
+            });
+          }
+        }
+        created.push({
+          message,
+          recipients,
+          clientMessageId: item.clientMessageId,
+        });
+      }
+
+      for (const { conversationId, userId, count } of unreadIncrements.values()) {
+        transaction.increment(
+          UnreadCounter.key(conversationId, userId),
+          UnreadCounter.attribute,
+          count
+        );
+      }
+
+      await transaction.commit();
+
+      for (let index = 0; index < created.length; index++) {
+        const item = created[index];
+        await this.publishMessage(
+          body.messages[index].conversationId,
+          senderId,
+          item.message,
+          item.recipients
+        );
+      }
+
+      return reply.code(201).send({
+        messages: created.map((item) => ({
+          ...item.message,
+          ...(item.clientMessageId
+            ? { clientMessageId: item.clientMessageId }
+            : {}),
+        })),
+      });
     } catch (error) {
       transaction.rollback();
       throw error;

@@ -278,4 +278,138 @@ describe("HTTP /conversations/:id/messages (real repositories + test DynamoDB)",
       .get(`/conversations/${conversationId}/messages`);
     assert.equal(response.statusCode, 401);
   });
+
+  it("POST /messages/bulk preserves compose order and echoes client ids", async () => {
+    const id = runId("conv");
+    const conversation = makeConversation(id, {
+      participants: ["tester", "user-1"],
+      participantNames: ["tester", "user-1"],
+      unreadMessage: { tester: 0, "user-1": 0 },
+    });
+    await conversations.create(conversation);
+    cleanup.track(conversation);
+
+    const createdAt = [
+      "2026-02-01T10:00:00.000Z",
+      "2026-02-01T10:00:01.000Z",
+      "2026-02-01T10:00:02.000Z",
+    ];
+    const response = await request
+      .post("/messages/bulk")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        messages: [
+          { conversationId: id, content: "first", createdAt: createdAt[0], clientMessageId: "local-1" },
+          { conversationId: id, content: "second", createdAt: createdAt[1], clientMessageId: "local-2" },
+          { conversationId: id, content: "third", createdAt: createdAt[2], clientMessageId: "local-3" },
+        ],
+      });
+
+    assert.equal(response.statusCode, 201);
+    assert.deepEqual(
+      response.body.messages.map((message: { content: string }) => message.content),
+      ["first", "second", "third"]
+    );
+    assert.deepEqual(
+      response.body.messages.map(
+        (message: { clientMessageId?: string }) => message.clientMessageId
+      ),
+      ["local-1", "local-2", "local-3"]
+    );
+    assert.deepEqual(
+      response.body.messages.map((message: { createdAt: string }) => message.createdAt),
+      createdAt
+    );
+
+    for (const message of response.body.messages) {
+      cleanup.track({ PK: `CONVERSATION#${id}`, SK: message.SK });
+    }
+
+    const stored = await request
+      .get(`/conversations/${id}/messages`)
+      .set("Authorization", `Bearer ${token}`);
+    assert.equal(stored.statusCode, 200);
+    assert.deepEqual(
+      stored.body.messages.map((message: { content: string }) => message.content),
+      ["third", "second", "first"]
+    );
+
+    const after = await request
+      .get(`/conversations/${id}`)
+      .set("Authorization", `Bearer ${token}`);
+    assert.equal(after.body.lastMessage, "third");
+    assert.deepEqual(after.body.unreadMessage, { tester: 0, "user-1": 3 });
+    const storedConversation = await conversations.findById(id);
+    assert.equal(storedConversation?.lastMessageId, response.body.messages[2].SK);
+
+    assert.deepEqual(
+      realtimeMock.events
+        .slice(-3)
+        .map((event) => (event.payload as { content: string }).content),
+      ["first", "second", "third"]
+    );
+  });
+
+  it("POST /messages/bulk updates each conversation preview once", async () => {
+    const firstId = runId("conv");
+    const secondId = runId("conv");
+    for (const id of [firstId, secondId]) {
+      const conversation = makeConversation(id, {
+        participants: ["tester", "user-1"],
+        participantNames: ["tester", "user-1"],
+        unreadMessage: { tester: 0, "user-1": 0 },
+      });
+      await conversations.create(conversation);
+      cleanup.track(conversation);
+    }
+
+    const response = await request
+      .post("/messages/bulk")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        messages: [
+          { conversationId: firstId, content: "first-a", createdAt: "2026-02-02T10:00:00.000Z" },
+          { conversationId: secondId, content: "only-b", createdAt: "2026-02-02T10:00:01.000Z" },
+          { conversationId: firstId, content: "last-a", createdAt: "2026-02-02T10:00:02.000Z" },
+        ],
+      });
+
+    assert.equal(response.statusCode, 201);
+    for (const message of response.body.messages) {
+      cleanup.track({ PK: `CONVERSATION#${message.conversationId}`, SK: message.SK });
+    }
+
+    const first = await request
+      .get(`/conversations/${firstId}`)
+      .set("Authorization", `Bearer ${token}`);
+    const second = await request
+      .get(`/conversations/${secondId}`)
+      .set("Authorization", `Bearer ${token}`);
+
+    assert.equal(first.body.lastMessage, "last-a");
+    assert.equal(second.body.lastMessage, "only-b");
+    assert.deepEqual(first.body.unreadMessage, { tester: 0, "user-1": 2 });
+    assert.deepEqual(second.body.unreadMessage, { tester: 0, "user-1": 1 });
+    assert.equal(
+      (await conversations.findById(firstId))?.lastMessageId,
+      response.body.messages[2].SK
+    );
+    assert.equal(
+      (await conversations.findById(secondId))?.lastMessageId,
+      response.body.messages[1].SK
+    );
+  });
+
+  it("POST /messages/bulk requires a token and at least one message", async () => {
+    const unauthenticated = await request
+      .post("/messages/bulk")
+      .send({ messages: [{ conversationId: "conv", content: "hi" }] });
+    assert.equal(unauthenticated.statusCode, 401);
+
+    const empty = await request
+      .post("/messages/bulk")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ messages: [] });
+    assert.equal(empty.statusCode, 400);
+  });
 });

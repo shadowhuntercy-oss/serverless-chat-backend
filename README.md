@@ -114,6 +114,7 @@ Routes registered by `src/server.ts`:
 | `GET` | `/users/:userId/conversations` | Bearer | List conversations for a user |
 | `GET` | `/conversations/:id/messages` | Bearer | List messages, newest first |
 | `POST` | `/conversations/:id/messages` | Bearer | Send a message |
+| `POST` | `/messages/bulk` | Bearer | Send queued offline messages in compose-time order (max 25) |
 | `POST` | `/conversations/:id/read` | Bearer | Reset the authenticated user's unread counter |
 
 All route modules are registered in `src/server.ts`. The HTTP integration test app in `test/integration/helpers/http-app.ts` registers the same routes with mock realtime publishing.

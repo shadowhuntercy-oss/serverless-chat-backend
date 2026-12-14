@@ -340,6 +340,32 @@ describe("MessageService (unit, with mock repos + transaction)", () => {
     );
   });
 
+  it("sendMessage keeps a supplied compose time and can skip the preview update", async () => {
+    const result = await service.sendMessage(
+      "conv1",
+      {
+        senderId: "user-3",
+        content: "queued offline",
+        createdAt: "2026-02-03T04:05:06.000Z",
+      },
+      transaction,
+      { updateConversation: false }
+    );
+
+    assert.equal(result.message.createdAt, "2026-02-03T04:05:06.000Z");
+    assert.equal(transaction.puts.length, 1);
+    assert.equal(transaction.updates.length, 0);
+    // Unread counters still advance for every recipient.
+    assert.equal(transaction.increments.length, result.recipients.length);
+
+    await transaction.commit();
+    const stored = await messages.findById(
+      "conv1",
+      result.message.SK.replace("MESSAGE#", "")
+    );
+    assert.equal(stored?.createdAt, "2026-02-03T04:05:06.000Z");
+  });
+
   it("sendMessage rejects an unknown conversation without enqueuing writes", async () => {
     const before = (await messages.list()).length;
     await assert.rejects(

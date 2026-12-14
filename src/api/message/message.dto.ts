@@ -18,8 +18,23 @@ export const SendMessageRequestSchema = z.object({
   encrypted: z.boolean().optional(),
   /** Attachment metadata for an object that was already uploaded to S3. */
   attachment: MessageAttachmentSchema.optional(),
+  /** Client-generated id echoed back so offline flush can map results. */
+  clientMessageId: z.string().min(1).max(120).optional(),
+  /** Original client compose time; preserves offline message order on flush. */
+  createdAt: z.string().datetime().optional(),
 });
 export type SendMessageRequest = z.infer<typeof SendMessageRequestSchema>;
+
+/** Request body for POST /messages/bulk. */
+export const SendMessagesBulkItemSchema = SendMessageRequestSchema.extend({
+  conversationId: z.string().min(1),
+});
+export type SendMessagesBulkItem = z.infer<typeof SendMessagesBulkItemSchema>;
+
+export const SendMessagesBulkRequestSchema = z.object({
+  messages: z.array(SendMessagesBulkItemSchema).min(1).max(25),
+});
+export type SendMessagesBulkRequest = z.infer<typeof SendMessagesBulkRequestSchema>;
 
 /**
  * Request body for POST /conversations/:id/read.
@@ -110,6 +125,10 @@ export const CreateAttachmentUploadResponseSchema = z.object({
   uploadUrl: z.string().url(),
   expiresIn: z.number().int().positive(),
   headers: z.record(z.string(), z.string()).optional(),
+});
+
+export const SendMessagesBulkResponseSchema = z.object({
+  messages: z.array(MessageResponseSchema.extend({ clientMessageId: z.string().optional() })),
 });
 export type CreateAttachmentUploadResponse = z.infer<typeof CreateAttachmentUploadResponseSchema>;
 
