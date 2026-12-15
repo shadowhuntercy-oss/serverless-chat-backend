@@ -119,13 +119,32 @@ export class MessageController {
 
     if (this.pushNotifications?.isConfigured() && this.userRepo) {
       const sender = await this.userRepo.findById(senderId).catch(() => null);
-      const title = sender?.username ? `New message from ${sender.username}` : "New message";
+      const title = sender?.username
+        ? `New message from ${sender.username}`
+        : "New message";
+
+      // Never leak ciphertext/plaintext into the notification body. For
+      // encrypted messages the server cannot read the content anyway.
+      const hasAttachment = Boolean(message.attachment);
       const bodyText = message.encrypted
-        ? "You received an encrypted message"
-        : message.content.length > 120
-          ? `${message.content.slice(0, 117)}...`
-          : message.content;
+        ? (hasAttachment ? "Sent a photo" : "Sent an encrypted message")
+        : hasAttachment && !message.content
+          ? "Sent a photo"
+          : message.content.length > 120
+            ? `${message.content.slice(0, 117)}...`
+            : message.content;
+
       const url = `/messages?conversationId=${encodeURIComponent(conversationId)}`;
+
+      // Web Push payloads must stay small (~4KB). Encrypted envelopes and
+      // attachment metadata can exceed that limit, which prevents delivery.
+      // The service worker can still sync the message after showing the alert.
+      const includeContent =
+        !message.encrypted &&
+        !hasAttachment &&
+        typeof message.content === "string" &&
+        message.content.length <= 3000;
+
       for (const userId of recipients) {
         try {
           await this.pushNotifications.sendToUser(userId, {
@@ -137,8 +156,7 @@ export class MessageController {
             senderName: sender?.username,
             messageId: message.SK.replace(/^MESSAGE#/, ""),
             encrypted: message.encrypted,
-            ...(message.content.length <= 3000 ? { content: message.content } : {}),
-            ...(message.attachment ? { attachment: message.attachment } : {}),
+            ...(includeContent ? { content: message.content } : {}),
             createdAt: message.createdAt,
           });
         } catch (error) {
