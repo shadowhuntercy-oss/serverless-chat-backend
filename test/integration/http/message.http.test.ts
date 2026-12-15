@@ -32,9 +32,15 @@ describe("HTTP /conversations/:id/messages (real repositories + test DynamoDB)",
     await app.close();
   });
 
-  async function seedConversation(): Promise<string> {
+  async function seedConversation(
+    participants: string[] = ["user-1"]
+  ): Promise<string> {
     const id = runId("conv");
-    const conversation = makeConversation(id);
+    const conversation = makeConversation(id, {
+      participants,
+      participantNames: participants,
+      unreadMessage: Object.fromEntries(participants.map((p) => [p, 0])),
+    });
     await conversations.create(conversation);
     cleanup.track(conversation);
     return id;
@@ -100,6 +106,37 @@ describe("HTTP /conversations/:id/messages (real repositories + test DynamoDB)",
       | { linkPreview?: unknown }
       | undefined;
     assert.deepEqual(payload?.linkPreview, linkPreview);
+  });
+
+  it("GET /conversations/:id/messages/:messageId returns one stored message", async () => {
+    const conversationId = await seedConversation(["tester"]);
+    const sent = await messages.create({
+      PK: `CONVERSATION#${conversationId}`,
+      SK: `MESSAGE#${runId("msg")}`,
+      conversationId,
+      senderId: "user-1",
+      content: "single message",
+      createdAt: new Date().toISOString(),
+    });
+    cleanup.track(sent);
+
+    const response = await request
+      .get(
+        `/conversations/${conversationId}/messages/${sent.SK.replace("MESSAGE#", "")}`,
+      )
+      .set("Authorization", `Bearer ${token}`);
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.SK, sent.SK);
+    assert.equal(response.body.content, "single message");
+  });
+
+  it("GET /conversations/:id/messages/:messageId rejects non-participants", async () => {
+    const conversationId = await seedConversation();
+    const response = await request
+      .get(`/conversations/${conversationId}/messages/missing`)
+      .set("Authorization", `Bearer ${token}`);
+    assert.equal(response.statusCode, 403);
   });
 
   it("GET /link-preview requires auth and validates the url", async () => {

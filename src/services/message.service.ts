@@ -46,6 +46,20 @@ export class MessageService {
     return this.messageRepo.findByConversationId(conversationId);
   }
 
+  /** Fetch one message for a conversation participant (used by web push). */
+  async getMessageForUser(
+    conversationId: string,
+    messageId: string,
+    userId: string
+  ): Promise<Message> {
+    await this.requireParticipant(conversationId, userId);
+    const message = await this.messageRepo.findById(conversationId, messageId);
+    if (!message || message.isDeleted) {
+      throw errorWithStatus("Message not found", 404);
+    }
+    return message;
+  }
+
   /** One newest-first page of messages, following an opaque cursor. */
   async listMessagesPage(
     conversationId: string,

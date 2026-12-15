@@ -25,6 +25,11 @@ export function messageRoutes(
 
   app.get("/link-preview", opts, controller.getLinkPreview.bind(controller));
   app.get("/conversations/:id/messages", opts, controller.listMessages.bind(controller));
+  app.get(
+    "/conversations/:id/messages/:messageId",
+    opts,
+    controller.getMessage.bind(controller)
+  );
   app.post("/conversations/:id/messages", opts, controller.sendMessage.bind(controller));
   app.post("/messages/bulk", opts, controller.sendMessagesBulk.bind(controller));
   app.post("/conversations/:id/read", opts, controller.markRead.bind(controller));

@@ -8,6 +8,13 @@ export const MessageParamsSchema = z.object({
 });
 export type MessageParams = z.infer<typeof MessageParamsSchema>;
 
+/** Path params for GET /conversations/:id/messages/:messageId. */
+export const MessageByIdParamsSchema = z.object({
+  id: z.string().min(1).describe("Conversation ID"),
+  messageId: z.string().min(1).describe("Message ID"),
+});
+export type MessageByIdParams = z.infer<typeof MessageByIdParamsSchema>;
+
 /**
  * Request body for POST /conversations/:id/messages.
  * The sender is never taken from the body: it comes from the JWT so unread

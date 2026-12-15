@@ -11,6 +11,7 @@ import {
   LinkPreviewQuerySchema,
   ListMessagesQuerySchema,
   MarkReadRequestSchema,
+  MessageByIdParamsSchema,
   MessageParams,
   MessageParamsSchema,
   SendMessageRequest,
@@ -76,6 +77,24 @@ export class MessageController {
         message: error instanceof Error ? error.message : "Unable to fetch link preview",
       });
     }
+  }
+
+  /** GET /conversations/:id/messages/:messageId */
+  async getMessage(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<unknown> {
+    const params = MessageByIdParamsSchema.parse(request.params);
+    const userId = request.user?.userID;
+    if (!userId) {
+      return reply.code(401).send({ message: "Missing token" });
+    }
+    const message = await this.service.getMessageForUser(
+      params.id,
+      params.messageId,
+      userId
+    );
+    return reply.send(message);
   }
 
   /** GET /conversations/:id/messages */
