@@ -192,6 +192,11 @@ export class MessageController {
             messageId: message.SK.replace(/^MESSAGE#/, ""),
             encrypted: message.encrypted,
             ...(includeContent ? { content: message.content } : {}),
+            // Keep push payloads small: the full preview is restored from
+            // realtime/sync, so only the URL is needed here.
+            ...(message.linkPreview
+              ? { linkPreview: { url: message.linkPreview.url } }
+              : {}),
             createdAt: message.createdAt,
           });
         } catch (error) {
