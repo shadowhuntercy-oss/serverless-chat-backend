@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MessageAttachmentSchema } from "../../models/attachment.model";
+import { LinkPreviewSchema } from "../../models/message.model";
 
 /** Path params for message endpoints */
 export const MessageParamsSchema = z.object({
@@ -18,6 +19,8 @@ export const SendMessageRequestSchema = z.object({
   encrypted: z.boolean().optional(),
   /** Attachment metadata for an object that was already uploaded to S3. */
   attachment: MessageAttachmentSchema.optional(),
+  /** Link metadata fetched by the client (server cannot inspect encrypted text). */
+  linkPreview: LinkPreviewSchema.optional(),
   /** Client-generated id echoed back so offline flush can map results. */
   clientMessageId: z.string().min(1).max(120).optional(),
   /** Original client compose time; preserves offline message order on flush. */
@@ -64,6 +67,12 @@ export const ListMessagesQuerySchema = z.object({
 });
 export type ListMessagesQuery = z.infer<typeof ListMessagesQuerySchema>;
 
+/** Query params for GET /link-preview. */
+export const LinkPreviewQuerySchema = z.object({
+  url: z.string().url().max(2048),
+});
+export type LinkPreviewQuery = z.infer<typeof LinkPreviewQuerySchema>;
+
 /** Response body for message endpoints */
 export const MessageResponseSchema = z.object({
   PK: z.string(),
@@ -72,6 +81,7 @@ export const MessageResponseSchema = z.object({
   content: z.string(),
   encrypted: z.boolean().optional(),
   attachment: MessageAttachmentSchema.optional(),
+  linkPreview: LinkPreviewSchema.optional(),
   createdAt: z.string().datetime(),
   sender: z.string(),
 });

@@ -8,6 +8,7 @@ import { UnreadCounter } from "../../db/table-design";
 import type { PushNotificationService } from "../../services/pushNotification.service";
 import type { UserRepoPort } from "../../repositories/user/user.repo.port";
 import {
+  LinkPreviewQuerySchema,
   ListMessagesQuerySchema,
   MarkReadRequestSchema,
   MessageParams,
@@ -17,6 +18,7 @@ import {
   SendMessagesBulkRequestSchema,
   CreateAttachmentUploadRequestSchema,
 } from "./message.dto";
+import { fetchLinkPreview } from "../../services/linkPreview.service";
 
 function encodeCursor(
   key: Record<string, unknown> | undefined
@@ -43,6 +45,38 @@ export class MessageController {
     private readonly pushNotifications?: PushNotificationService,
     private readonly userRepo?: UserRepoPort
   ) {}
+
+  /** GET /link-preview?url=... */
+  async getLinkPreview(
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<unknown> {
+    const userId = request.user?.userID;
+    if (!userId) {
+      return reply.code(401).send({ message: "Missing token" });
+    }
+    let url: string;
+    try {
+      url = LinkPreviewQuerySchema.parse(request.query ?? {}).url;
+    } catch (error) {
+      if (error instanceof ZodError) {
+        return reply.code(400).send({ message: "A valid url query param is required" });
+      }
+      throw error;
+    }
+
+    try {
+      return reply.send(await fetchLinkPreview(url));
+    } catch (error) {
+      const statusCode =
+        error instanceof Error && typeof (error as Error & { statusCode?: number }).statusCode === "number"
+          ? (error as Error & { statusCode: number }).statusCode
+          : 502;
+      return reply.code(statusCode).send({
+        message: error instanceof Error ? error.message : "Unable to fetch link preview",
+      });
+    }
+  }
 
   /** GET /conversations/:id/messages */
   async listMessages(
@@ -108,6 +142,7 @@ export class MessageController {
               content: message.content,
               ...(message.encrypted ? { encrypted: true } : {}),
               ...(message.attachment ? { attachment: message.attachment } : {}),
+              ...(message.linkPreview ? { linkPreview: message.linkPreview } : {}),
               createdAt: message.createdAt,
             },
           });
@@ -188,6 +223,10 @@ export class MessageController {
           content: body.content,
           encrypted: body.encrypted,
           attachment: body.attachment,
+          // Link metadata is supplied by the client (the server cannot inspect
+          // encrypted content). It is treated as untrusted display metadata and
+          // validated by the request schema before being stored.
+          ...(body.linkPreview ? { linkPreview: body.linkPreview } : {}),
         },
         transaction
       );
@@ -266,6 +305,7 @@ export class MessageController {
             content: item.content,
             encrypted: item.encrypted,
             attachment: item.attachment,
+            ...(item.linkPreview ? { linkPreview: item.linkPreview } : {}),
             createdAt: item.createdAt,
           },
           transaction,

@@ -8,6 +8,7 @@ import { UnreadCounter, withMessageGsi1 } from "../db/table-design";
 import { ConversationRepoPort } from "../repositories/conversation/conversation.repo.port";
 import { Message } from "../models/message.model";
 import type { MessageAttachment } from "../models/attachment.model";
+import type { LinkPreview } from "../models/message.model";
 import { WriteTransaction } from "../db/transaction";
 
 function errorWithStatus(message: string, statusCode: number): Error {
@@ -68,6 +69,7 @@ export class MessageService {
       content: string;
       encrypted?: boolean;
       attachment?: MessageAttachment;
+      linkPreview?: LinkPreview;
       /** Optional fixed timestamp to preserve offline-created order in bulk sends. */
       createdAt?: string;
     },
@@ -100,6 +102,7 @@ export class MessageService {
       content: input.content,
       ...(input.encrypted ? { encrypted: true } : {}),
       ...(input.attachment ? { attachment: input.attachment } : {}),
+      ...(input.linkPreview ? { linkPreview: input.linkPreview } : {}),
       createdAt: now,
     };
 

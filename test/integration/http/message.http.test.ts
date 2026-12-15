@@ -75,6 +75,43 @@ describe("HTTP /conversations/:id/messages (real repositories + test DynamoDB)",
     });
   });
 
+  it("persists client-provided link metadata with the message", async () => {
+    const conversationId = await seedConversation();
+    const linkPreview = {
+      url: "https://example.com/story",
+      title: "Example story",
+      description: "A short summary",
+      image: "https://example.com/cover.png",
+      siteName: "Example",
+    };
+    const response = await request
+      .post(`/conversations/${conversationId}/messages`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ content: "Read this: https://example.com/story", linkPreview });
+
+    assert.equal(response.statusCode, 201);
+    assert.deepEqual(response.body.linkPreview, linkPreview);
+
+    const stored = await messages.findById(conversationId, response.body.SK.replace("MESSAGE#", ""));
+    assert.ok(stored);
+    cleanup.track(stored);
+    assert.deepEqual(stored.linkPreview, linkPreview);
+    const payload = realtimeMock.events.at(-1)?.payload as
+      | { linkPreview?: unknown }
+      | undefined;
+    assert.deepEqual(payload?.linkPreview, linkPreview);
+  });
+
+  it("GET /link-preview requires auth and validates the url", async () => {
+    const unauthenticated = await request.get("/link-preview?url=https://example.com");
+    assert.equal(unauthenticated.statusCode, 401);
+
+    const invalid = await request
+      .get("/link-preview?url=not-a-url")
+      .set("Authorization", `Bearer ${token}`);
+    assert.equal(invalid.statusCode, 400);
+  });
+
   it("excludes the JWT user from unread increments and ignores a spoofed senderId", async () => {
     const id = runId("conv");
     const conversation = makeConversation(id, {
