@@ -9,6 +9,7 @@ import { messageRoutes } from "./api/message/message.route";
 import { authRoutes } from "./api/auth/auth.route";
 import { userRoutes } from "./api/user/user.route";
 import { pushRoutes } from "./api/push/push.route";
+import { callRoutes } from "./api/call/call.route";
 import { ConversationRepository } from "./repositories/conversation/conversation.repository";
 import { MessageRepository } from "./repositories/message/message.repository";
 import { UserRepository } from "./repositories/user/user.repository";
@@ -64,6 +65,7 @@ class Server {
     conversationRoutes(app, conversationService, authMiddleware, realtime);
     messageRoutes(app, messageService, authMiddleware, realtime, pushNotificationService, userRepo);
     pushRoutes(app, pushSubRepo, authMiddleware);
+    callRoutes(app, realtime, conversationRepo, authMiddleware);
   }
 
   /** Return the fully configured Fastify app. */
